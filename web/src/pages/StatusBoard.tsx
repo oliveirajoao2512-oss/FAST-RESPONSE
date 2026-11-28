@@ -65,7 +65,8 @@ export function StatusBoardPage() {
   const { data, isError, dataUpdatedAt } = useQuery<Board>({
     queryKey: ['os', 'tela'],
     queryFn: () => get('/api/tela'),
-    refetchInterval: 30_000,
+    // live updates arrive by SSE; the poll is only a safety net for a TV left on all day
+    refetchInterval: 120_000,
     refetchIntervalInBackground: true,
   });
   const now = useNow(1000);

@@ -12,6 +12,7 @@
     "create-admin": "tsx src/cli/create-admin.ts"
   },
   "dependencies": {
+    "@fastify/compress": "^8.3.1",
     "@fastify/cookie": "^11.1.3",
     "@fastify/multipart": "^10.1.4",
     "@fastify/rate-limit": "^11.2.1",
