@@ -362,6 +362,7 @@ export async function productionRoutes(app: FastifyInstance) {
     const slug = await guard(u);
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), machine: z.string().trim().max(40).optional(), shift: z.string().trim().max(40).optional(),
+      pn: z.string().trim().max(60).optional(),
     }), req.query);
     const { timezone: zone, shifts } = await getConfig();
     const today = DateTime.now().setZone(zone);
@@ -372,9 +373,9 @@ export async function productionRoutes(app: FastifyInstance) {
     const rows = await q<any>(
       `${ENTRY_SQL}
         WHERE e.period_start >= $1 AND e.period_start <= $2 AND ($3::text IS NULL OR upper(replace(e.machine, ' ', '')) = $3)
-          AND ($4::text IS NULL OR e.shift = $4)
+          AND ($4::text IS NULL OR e.shift = $4) AND ($5::text IS NULL OR upper(e.pn) = upper($5))
         ORDER BY e.period_start`,
-      [from.toJSDate(), to.toJSDate(), f.machine ? machineKey(f.machine) : null, f.shift || null]);
+      [from.toJSDate(), to.toJSDate(), f.machine ? machineKey(f.machine) : null, f.shift || null, f.pn || null]);
     const { entries, setup } = await evaluateEntries(rows, u.id, canEditStandards(u, slug));
 
     const hourly = from.hasSame(to, 'day');

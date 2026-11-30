@@ -20,6 +20,7 @@ import { qualityActionRoutes } from './routes/qualityActions.js';
 import { pushRoutes } from './routes/push.js';
 import { statusBoardRoutes } from './routes/statusBoard.js';
 import { productionRoutes } from './routes/production.js';
+import { productionPanelRoutes } from './routes/productionPanel.js';
 import { productionRoundRoutes } from './routes/productionRound.js';
 import { workOrderRoutes } from './routes/workOrders.js';
 
@@ -125,6 +126,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(statusBoardRoutes);
   await app.register(productionRoutes);
   await app.register(productionRoundRoutes);
+  await app.register(productionPanelRoutes);
 
   app.all('/api/*', async (_req, reply) => reply.code(404).send({ erro: 'Rota não encontrada.', codigo: 'nao_encontrado' }));
 

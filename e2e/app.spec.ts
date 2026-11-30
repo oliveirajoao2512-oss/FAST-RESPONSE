@@ -528,7 +528,7 @@ test('16. administrador visualiza como outro perfil (somente leitura)', async ({
   // plant panel (Power BI style): administrator and plant manager only
   // the admin lands on the analytical dashboard of OS/OA (admin and gestor of Produção)
   await page.getByRole('link', { name: 'Indicadores' }).click();
-  await expect(page.getByRole('tab', { name: 'Manutenção e ajustes', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Manutenção, ajustes e produção', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading', { name: 'Distribuição de problemas' }).or(page.getByText(/Nenhuma OS com esses filtros/))).toBeVisible();
   await page.getByRole('radio', { name: 'Ajustes (OA)' }).click();
   await expect(page.getByRole('heading', { name: 'Distribuição dos motivos' }).or(page.getByText(/Nenhuma OA com esses filtros/))).toBeVisible();
@@ -537,6 +537,9 @@ test('16. administrador visualiza como outro perfil (somente leitura)', async ({
   await expect(page.getByRole('complementary', { name: 'Detalhes' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar' }).click();
   await expect(page.getByRole('complementary', { name: 'Detalhes' })).toHaveCount(0);
+  // production: plan of the PCP × reported, same screen
+  await page.getByRole('radio', { name: 'Produção' }).click();
+  await expect(page.getByRole('heading', { name: 'Prioridades do PCP' })).toBeVisible();
   await page.getByRole('tab', { name: 'Painel da planta' }).click();
   await expect(page.getByRole('tab', { name: 'Painel da planta' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Dias sem máquina parada')).toBeVisible();

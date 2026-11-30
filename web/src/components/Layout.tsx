@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains, type WoDomain } from '@shared/maintenance';
-import { canReportProduction } from '@shared/production';
+import { canReportProduction, canSeeProductionPanel } from '@shared/production';
 import { get, post, qs } from '../lib/api';
 import { fmtShort } from '../lib/format';
 import { useMeta } from '../lib/meta';
@@ -392,7 +392,7 @@ function useNavGroups() {
   };
   const indicadores: NavGroup = {
     key: 'indicadores', label: 'Indicadores', icon: BarChart3, tabs: [
-      ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: 'Manutenção e ajustes' }] : []),
+      ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }] : []),
       ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
       ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),
       { to: '/ranking', label: 'Ranking mensal' },

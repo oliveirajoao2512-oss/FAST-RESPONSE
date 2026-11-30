@@ -207,6 +207,41 @@ describe('rodada da hora', () => {
     expect(again).toMatchObject({ status: 'justificada', stopMin: 30, unjustifiedMin: 0 });
   });
 
+  it('painel de produção: plano do PCP (quantidade por turno, prioridade) × apontado', async () => {
+    const qtyPlan = writeXlsx([{ name: 'PLANEJAMENTO', rows: [
+      ['Máquinas', 'T1', 'T2', 'T3', 'PART NUMBER', 'Tempo \nCiclo', 'CAV', 'QTDE T1', 'QTDE T2', 'QTDE T3', 'OBSERVAÇÕES'].map(c),
+      ['MC-12', 2, 2, 'X', 10007770001, 60, 1, 400, 400, 0, 'Super crítico'].map(c),
+      ['MC-04', 4, 'X', 'X', 10007770002, 60, 1, 200, 0, 0, null].map(c),
+      ['MC-04', 4, 'X', 'X', 10007770003, 30, 2, 100, 0, 0, null].map(c),
+      ['MC-20', 3, 3, 3, 10007770005, 60, 1, 300, 300, 300, 'cliente aguardando'].map(c),
+    ] }]);
+    const boundary = '----frpanel' + Date.now();
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="plano.xlsm"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      qtyPlan, Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const up = await ctx.app.inject({ method: 'POST', url: `/api/producao/planejamento?commit=1&date=${wed.toISODate()}`, payload: body,
+      headers: { cookie: lider.cookie, 'x-requested-with': 'fast-response', 'content-type': `multipart/form-data; boundary=${boundary}` } });
+    expect(up.statusCode).toBe(200);
+
+    const url = `/api/producao/painel?from=${wed.toISODate()}&to=${wed.toISODate()}`;
+    expect((await lider.get(url)).status).toBe(403);
+    const gestor = await new Client(ctx.app).login('gestor.producao.r@teste.local');
+    const all = (await gestor.get(url)).body;
+    expect(all.plans).toMatchObject({ days: 1, withPlan: 1, withoutQty: 0 });
+    // 12: 800 (T1+T2), 4: 200 + 100, 20: 900; reported: 12 → 45, 4 → 30 + 120, 20 → 40 + 50 + 30
+    expect(all.kpis).toMatchObject({ planned: 2000, produced: 315, remaining: 1705 });
+    const t1 = (await admin.get(`${url}&shift=1`)).body;
+    expect(t1.kpis).toMatchObject({ planned: 1000, produced: 315, remaining: 705, priority: { n: 1, done: 0 } });
+    expect(t1.kpis.adherence).toBeCloseTo(0.295);
+    expect(t1.priority).toMatchObject([{ machine: '12', pn: '10007770001', planned: 400, produced: 45, remaining: 355, note: 'Super crítico' }]);
+    expect(t1.byMachine.map((m: any) => [m.machine, m.planned, m.produced])).toEqual([['4', 300, 150], ['12', 400, 45], ['20', 300, 120]]);
+    expect(t1.byShift.find((s: any) => s.key === '1')).toMatchObject({ planned: 1000, produced: 315 });
+    expect(t1.heat.find((h: any) => h.machine === '20').cells[wed.hour + 1].n).toBe(1);
+    const prio = (await admin.get(`${url}&priority=1`)).body;
+    expect(prio.kpis).toMatchObject({ planned: 800, produced: 45 });
+  });
+
   it('aviso de hora fechada vai para quem aponta, uma vez por hora', async () => {
     // a plan for today makes the hour that just closed have machines, if it is a working hour
     const now = DateTime.now().setZone(ZONE);

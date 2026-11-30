@@ -14,9 +14,9 @@ import { cx, Empty, ErrorBox, Input, Select, Spinner } from '../components/ui';
  * Every number comes from /api/producao/oee; the browser only draws.
  */
 
-interface Ind { key: string; oee: number | null; availability: number | null; performance: number | null; quality: number | null; plannedMin: number; good: number; scrap: number; entries: number; lossMin: number }
-interface Loss { key: LossKey; label: string; min: number }
-interface Oee {
+export interface Ind { key: string; oee: number | null; availability: number | null; performance: number | null; quality: number | null; plannedMin: number; good: number; scrap: number; entries: number; lossMin: number }
+export interface Loss { key: LossKey; label: string; min: number }
+export interface Oee {
   from: string; to: string; bucket: 'hora' | 'dia'; shifts: string[];
   setup: { ok: boolean; error: string | null } | null;
   totals: Ind & { stopMin: number; noStandard: number; pendingReason: number; aboveStandard: number };
@@ -32,7 +32,7 @@ interface Oee {
 
 // one fixed color per kind of time, in this order everywhere (never by rank)
 const C_GOOD = '#0f9d8a';
-const LOSS_COLOR: Record<LossKey, string> = {
+export const LOSS_COLOR: Record<LossKey, string> = {
   manutencao: '#2a78d6', ajuste: '#ea6a1f', setup: '#7c5cd6', outro: '#0e7490', refugo: '#d6458b', ritmo: '#c99a1a', pendente: '#f0a9c9',
 };
 const IND = [
@@ -177,7 +177,7 @@ function Kpis({ d }: { d: Oee }) {
 }
 
 /** one bar of the whole planned time: good production, then each loss, with the list under it */
-function TimeSplit({ planned, good, losses }: { planned: number; good: number; losses: Loss[] }) {
+export function TimeSplit({ planned, good, losses }: { planned: number; good: number; losses: Loss[] }) {
   const parts = [{ key: 'boa', label: 'Produção boa', min: Math.max(0, good), color: C_GOOD }, ...losses.map((l) => ({ ...l, color: LOSS_COLOR[l.key] }))];
   return (
     <div>
@@ -200,7 +200,7 @@ function TimeSplit({ planned, good, losses }: { planned: number; good: number; l
   );
 }
 
-function Trend({ d }: { d: Oee }) {
+export function Trend({ d }: { d: Oee }) {
   const data = d.series.map((s) => ({
     label: d.bucket === 'hora' ? s.key : DateTime.fromISO(s.key).toFormat('dd/MM'),
     oee: s.oee == null ? null : s.oee * 100, availability: s.availability == null ? null : s.availability * 100,
@@ -237,7 +237,7 @@ function Trend({ d }: { d: Oee }) {
 }
 
 /** a 100% bar per machine (or shift): good production and each loss, OEE on the right */
-function Stacks({ rows, onPick, label }: { rows: (Ind & { losses: Loss[] })[]; onPick?: (k: string) => void; label: (k: string) => string }) {
+export function Stacks({ rows, onPick, label }: { rows: (Ind & { losses: Loss[] })[]; onPick?: (k: string) => void; label: (k: string) => string }) {
   if (!rows.length) return <Empty>Sem registros.</Empty>;
   return (
     <div>

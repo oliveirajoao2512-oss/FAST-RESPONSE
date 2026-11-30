@@ -22,6 +22,9 @@ export const canReportProduction = (a: { role: string }, areaSlug: string | null
 export const canEditStandards = (a: { role: string }, areaSlug: string | null | undefined) =>
   a.role === 'admin' || (!productionAccess.adminOnly && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
 
+/** the Produção dashboard in Indicadores (plano × realizado): administrator, plant manager and the gestor of Produção, like OS/OA */
+export const canSeeProductionPanel = canEditStandards;
+
 export const machineKey = (code: string) => code.trim().toUpperCase().replace(/\s+/g, '');
 
 /** `outro`: a stop the leader tells when reporting (no MP, packaging, components…), with no OS/OA/setup behind it */

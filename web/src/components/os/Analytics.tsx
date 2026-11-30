@@ -23,13 +23,13 @@ const PALETTE = ['#2a78d6', '#ea6a1f', '#0f9d8a', '#7c5cd6', '#c99a1a', '#d6458b
 const SHIFT_COLORS = ['#2a78d6', '#ea6a1f', '#0f9d8a', '#7c5cd6', '#64748b', '#c99a1a'];
 const shiftColor = (key: string, i: number) => (key === 'Fora do turno' ? '#9ca3af' : SHIFT_COLORS[i % SHIFT_COLORS.length]);
 
-type PeriodKey = 'hoje' | 'ontem' | '7d' | '30d' | 'mes' | 'anterior' | 'custom';
-const PERIODS: { value: PeriodKey; label: string }[] = [
+export type PeriodKey = 'hoje' | 'ontem' | '7d' | '30d' | 'mes' | 'anterior' | 'custom';
+export const PERIODS: { value: PeriodKey; label: string }[] = [
   { value: 'hoje', label: 'Hoje' }, { value: 'ontem', label: 'Ontem' }, { value: '7d', label: 'Últimos 7 dias' }, { value: '30d', label: 'Últimos 30 dias' },
   { value: 'mes', label: 'Mês atual' }, { value: 'anterior', label: 'Mês anterior' }, { value: 'custom', label: 'Personalizado' },
 ];
 const iso = (d: Date) => d.toLocaleDateString('en-CA');
-function rangeOf(p: PeriodKey, custom: { from: string; to: string }) {
+export function rangeOf(p: PeriodKey, custom: { from: string; to: string }) {
   const now = new Date();
   const back = (n: number) => { const d = new Date(now); d.setDate(d.getDate() - n); return iso(d); };
   switch (p) {
@@ -222,7 +222,7 @@ export function AnalyticsDashboard({ onOpen }: { onOpen: (id: string) => void })
 
 // ------------------------------------------------------------------ building blocks
 
-function Pick({ label, value, onChange, options, wide, all = true }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][]; wide?: boolean; all?: boolean }) {
+export function Pick({ label, value, onChange, options, wide, all = true }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][]; wide?: boolean; all?: boolean }) {
   return (
     <label className="flex w-[calc(50%-4px)] flex-col text-[11px] font-medium text-gray-500 sm:w-auto">{label}
       <Select value={value} onChange={(e) => onChange(e.target.value)} className={cx('mt-0.5 w-full', wide ? 'sm:w-48' : 'sm:w-36')}>
@@ -233,7 +233,7 @@ function Pick({ label, value, onChange, options, wide, all = true }: { label: st
   );
 }
 
-function Panel({ title, sub, right, children, className }: { title: string; sub?: string; right?: ReactNode; children: ReactNode; className?: string }) {
+export function Panel({ title, sub, right, children, className }: { title: string; sub?: string; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cx('min-w-0 rounded-2xl bg-white p-4 ring-1 ring-gray-100 sm:p-5', className)}>
       <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
@@ -245,7 +245,7 @@ function Panel({ title, sub, right, children, className }: { title: string; sub?
   );
 }
 
-function Toggle<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) {
+export function Toggle<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) {
   return (
     <div className="inline-flex rounded-lg bg-gray-100 p-0.5 text-xs font-medium">
       {options.map(([v, l]) => (
@@ -396,7 +396,7 @@ function TechRanking({ rows, onPick, compact }: { rows: Analytics['byTech']; onP
   );
 }
 
-function Bars({ rows, onPick, limit = 8 }: { rows: { key: string; label: string; v: number; text: string; note?: string; color: string }[]; onPick?: (k: string, l: string) => void; limit?: number }) {
+export function Bars({ rows, onPick, limit = 8 }: { rows: { key: string; label: string; v: number; text: string; note?: string; color: string }[]; onPick?: (k: string, l: string) => void; limit?: number }) {
   const [all, setAll] = useState(false);
   if (!rows.length) return <Empty>Sem registros.</Empty>;
   const max = Math.max(...rows.map((r) => r.v), 0.0001);
@@ -647,7 +647,7 @@ function DrillPanel({ api, adj, drill, setDrill, base, totalN, colorOf, onOpen, 
   );
 }
 
-function Mini({ title, children }: { title: string; children: ReactNode }) {
+export function Mini({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0 rounded-2xl bg-white p-4 ring-1 ring-gray-100">
       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</h4>

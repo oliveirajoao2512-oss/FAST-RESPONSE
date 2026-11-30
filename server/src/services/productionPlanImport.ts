@@ -72,7 +72,16 @@ export function parsePlanCycles(wb: Workbook) {
   return { items: [...byKey.values()], sheets: found.map((f) => f.sheet), mismatches };
 }
 
-export interface PlanItem { machine: string; pn: string; shifts: number[]; cycleSeconds: number | null; cavities: number; op: string | null }
+export interface PlanItem {
+  machine: string; pn: string; shifts: number[]; cycleSeconds: number | null; cavities: number; op: string | null;
+  /** pieces planned per shift (QTDE T1, T2, T3); null when the sheet has no such column */
+  qty: (number | null)[] | null;
+  note: string | null;
+  /** the PCP marks priority in OBSERVAÇÕES ("Super crítico", "crítico") */
+  priority: boolean;
+}
+
+export const isPriorityNote = (note: string | null) => !!note && /CR[IÍ]TIC/i.test(note);
 
 /**
  * The day's plan from the "PLANEJAMENTO" sheet: which PN each machine runs in each shift. A shift column (T1, T2, T3)
@@ -92,6 +101,8 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
         else if (cols.op == null && /^NUMERO DA OP|^OP$/.test(h)) cols.op = c;
         else if (/^T[123]$/.test(h)) cols[h] ??= c;
         else if (/^HRS ?T[123]$/.test(h)) cols[`H${h.slice(-1)}`] ??= c;
+        else if (/^QTDE ?T[123]$/.test(h)) cols[`Q${h.slice(-1)}`] ??= c;
+        else if (cols.note == null && /^OBSERV/.test(h)) cols.note = c;
       }
       if (cols.machine == null || cols.pn == null || cols.T1 == null) continue;
       const items: PlanItem[] = [];
@@ -108,7 +119,15 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
         const cycle = cols.cycle == null ? NaN : num(cells.get(cols.cycle));
         const cav = cols.cav == null ? 1 : num(cells.get(cols.cav));
         const op = cols.op == null ? '' : text(cells.get(cols.op));
+        const hasQty = cols.Q1 != null || cols.Q2 != null || cols.Q3 != null;
+        const qty = hasQty ? [1, 2, 3].map((t) => {
+          if (!shifts.includes(t) || cols[`Q${t}`] == null) return shifts.includes(t) ? null : 0;
+          const v = num(cells.get(cols[`Q${t}`]));
+          return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null;
+        }) : null;
+        const note = cols.note == null ? '' : text(cells.get(cols.note)).trim();
         items.push({
+          qty, note: note || null, priority: isPriorityNote(note),
           machine, pn, shifts,
           cycleSeconds: cycle > 0 && cycle <= 3600 ? Math.round(cycle * 100) / 100 : null,
           cavities: Number.isInteger(cav) && cav >= 1 && cav <= 64 ? cav : 1,
