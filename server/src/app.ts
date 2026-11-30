@@ -53,7 +53,11 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   // gzip/brotli for API JSON and the web bundle: the host bills outbound bandwidth
   await app.register(compress, { global: true, threshold: 1024, encodings: ['br', 'gzip'] });
   await app.register(cookie);
-  await app.register(rateLimit, { global: false });
+  // global per-IP ceiling against abusive traffic (bandwidth is billed); specific routes keep their own stricter limits
+  await app.register(rateLimit, env.globalRateLimit > 0
+    ? { global: true, max: env.globalRateLimit, timeWindow: '1 minute', allowList: (req) => req.url === '/api/health',
+        errorResponseBuilder: () => ({ statusCode: 429, erro: 'Muitas requisições em pouco tempo. Aguarde um minuto.', codigo: 'limite' }) }
+    : { global: false });
   await app.register(multipart, { limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 10 } });
 
   app.decorateRequest('user', null);

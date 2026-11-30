@@ -7,6 +7,7 @@ import { pnDigits } from '../../../shared/tools.js';
 import { cleanShifts, shiftsProblem } from '../../../shared/shifts.js';
 import { can } from '../../../shared/permissions.js';
 import { audit } from '../audit.js';
+import { bandwidthNow } from '../bandwidth.js';
 import { hashPassword, requireUser, revokeUserSessions } from '../auth.js';
 import { one, pool, q } from '../db.js';
 import { emailEnabled } from '../mailer.js';
@@ -123,6 +124,12 @@ export async function adminRoutes(app: FastifyInstance) {
     const u = requireUser(req);
     if (!can.manageSettings(u) && !can.viewAudit(u)) throw forbidden();
     return { config: await getConfig(), defaults: DEFAULT_CONFIG, emailEnabled: emailEnabled(), storage: storage.name };
+  });
+
+  app.get('/api/admin/banda', async (req) => {
+    const u = requireUser(req);
+    if (!can.manageSettings(u)) throw forbidden();
+    return bandwidthNow();
   });
 
   app.put('/api/admin/settings', async (req) => {

@@ -24,6 +24,11 @@ export const env = {
   maxUploadMb: num('MAX_UPLOAD_MB', 15),
   /** Login attempts per IP every 5 minutes. */
   loginRateLimit: num('LOGIN_RATE_LIMIT', 20),
+  /** Requests per IP per minute on every route (the whole factory may share one public IP). 0 turns it off. */
+  globalRateLimit: num('GLOBAL_RATE_LIMIT', process.env.NODE_ENV === 'test' ? 0 : 1200),
+  /** Push to administrators when the server sends more than this per day / per month. */
+  bandwidthAlertDayMb: num('BANDWIDTH_ALERT_DAY_MB', 300),
+  bandwidthAlertMonthMb: num('BANDWIDTH_ALERT_MONTH_MB', 4096),
   sessionDays: num('SESSION_DAYS', 7),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   appUrl: process.env.APP_URL ?? 'http://localhost:3000',

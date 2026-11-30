@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
+import { startBandwidthMeter } from './bandwidth.js';
 import { migrate, pool } from './db.js';
 import { env } from './env.js';
 import { startRealtime, stopRealtime } from './realtime.js';
@@ -22,6 +23,7 @@ await ensureBootstrapAdmin((m) => app.log.warn(m));
 await startRealtime();
 startJobs(app.log);
 await app.listen({ port: env.port, host: env.host });
+await startBandwidthMeter(app.server, app.log);
 
 const shutdown = async () => {
   stopJobs();
