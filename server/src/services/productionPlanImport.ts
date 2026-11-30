@@ -76,6 +76,9 @@ export interface PlanItem {
   machine: string; pn: string; shifts: number[]; cycleSeconds: number | null; cavities: number; op: string | null;
   /** pieces planned per shift (QTDE T1, T2, T3); null when the sheet has no such column */
   qty: (number | null)[] | null;
+  /** productive hours and operators (MOD) per shift, when the sheet has those columns */
+  hours?: number[] | null;
+  operators?: number[] | null;
   note: string | null;
   /** the PCP marks priority in OBSERVAÇÕES ("Super crítico", "crítico") */
   priority: boolean;
@@ -102,6 +105,7 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
         else if (/^T[123]$/.test(h)) cols[h] ??= c;
         else if (/^HRS ?T[123]$/.test(h)) cols[`H${h.slice(-1)}`] ??= c;
         else if (/^QTDE ?T[123]$/.test(h)) cols[`Q${h.slice(-1)}`] ??= c;
+        else if (/^MOD ?T[123]$/.test(h)) cols[`M${h.slice(-1)}`] ??= c;
         else if (cols.note == null && /^OBSERV/.test(h)) cols.note = c;
       }
       if (cols.machine == null || cols.pn == null || cols.T1 == null) continue;
@@ -126,8 +130,12 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
           return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null;
         }) : null;
         const note = cols.note == null ? '' : text(cells.get(cols.note)).trim();
+        const per = (p: string, max: number) => (cols[`${p}1`] == null ? null : [1, 2, 3].map((t) => {
+          const v = cols[`${p}${t}`] == null ? NaN : num(cells.get(cols[`${p}${t}`]));
+          return Number.isFinite(v) && v >= 0 && v <= max ? v : 0;
+        }));
         items.push({
-          qty, note: note || null, priority: isPriorityNote(note),
+          qty, note: note || null, priority: isPriorityNote(note), hours: per('H', 12), operators: per('M', 50),
           machine, pn, shifts,
           cycleSeconds: cycle > 0 && cycle <= 3600 ? Math.round(cycle * 100) / 100 : null,
           cavities: Number.isInteger(cav) && cav >= 1 && cav <= 64 ? cav : 1,

@@ -1,3 +1,4 @@
+import { q } from '../db.js';
 /**
  * Read-only link to the "Controle de Setup" app (Firestore project controle-f7242, collection `setups`).
  * Fast Response never writes there: it only asks which machines are in setup now and what happened today,
@@ -18,6 +19,7 @@ export interface SetupRow {
   finishedAt: string | null;
   productionAt: string | null;
   stopAfter: string | null;
+  toolJustification?: string | null;
 }
 export interface SetupSnapshot { ok: boolean; error?: string; rows: SetupRow[]; fetchedAt: string }
 /** setups still open (any start) plus every setup started between fromMs and toMs */
@@ -61,6 +63,7 @@ export function toRow(d: Record<string, any>): SetupRow | null {
     finishedAt: iso(d.fim_timestamp),
     productionAt: iso(d.inicio_producao_timestamp),
     stopAfter: d.teve_parada_pos_inicio ? (d.motivo_parada_pos_inicio ?? null) : null,
+    toolJustification: d.teve_atraso_ferramenta ? [d.motivo_ferramenta_opcao, d.justificativa_ferramenta].filter(Boolean).join(' — ') || null : null,
   };
 }
 
@@ -80,6 +83,28 @@ const firestoreFetcher: Fetcher = async (fromMs, toMs) => {
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 };
 
+/** every setup of the old app started since `sinceMs` (to bring its history into Fast Response) */
+export async function fetchSetupHistory(sinceMs: number): Promise<SetupRow[]> {
+  if (fetcher) return fetcher(sinceMs, Infinity);
+  const docs = await runQuery(tsFilter('GREATER_THAN_OR_EQUAL', sinceMs));
+  return docs.map(toRow).filter((r): r is SetupRow => !!r);
+}
+
+/** setups run inside Fast Response (João, 30/11/2026), in the same shape, so the stops of the conferência see them too */
+async function nativeRows(fromMs: number, toMs: number): Promise<SetupRow[]> {
+  const rows = await q<any>(
+    `SELECT id, machine, pn, operator_name, status, started_at, finished_at, production_at, stop_after FROM setups
+      WHERE source <> 'controle_setup' AND started_at IS NOT NULL
+        AND (status IN ('em_andamento', 'aguardando_producao') OR (started_at >= $1 AND started_at <= $2))`,
+    [new Date(fromMs), Number.isFinite(toMs) ? new Date(toMs) : new Date(8.64e15)]);
+  const label: Record<string, SetupStatus> = { em_andamento: 'Em andamento', aguardando_producao: 'Aguardando Produção', finalizado: 'Finalizado' };
+  return rows.filter((r) => label[r.status]).map((r) => ({
+    id: `fr-${r.id}`, machine: r.machine, pn: r.pn, user: r.operator_name, status: label[r.status],
+    startedAt: new Date(r.started_at).toISOString(), finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
+    productionAt: r.production_at ? new Date(r.production_at).toISOString() : null, stopAfter: r.stop_after,
+  }));
+}
+
 let fetcher: Fetcher | null = null;
 let cache: { key: string; at: number; snap: SetupSnapshot } | null = null;
 
@@ -89,18 +114,20 @@ export function setSetupFetcher(f: Fetcher | null) { fetcher = f; cache = null; 
 /** cached for 30 s, so a TV refreshing every 30 s does not hammer Firestore */
 export async function setupSnapshot(sinceMs: number, untilMs = Infinity): Promise<SetupSnapshot | null> {
   const f = fetcher ?? (enabled() ? firestoreFetcher : null);
-  if (!f) return null;
+  const own = await nativeRows(sinceMs, untilMs).catch(() => [] as SetupRow[]);
+  if (!f) return own.length ? { ok: true, rows: own, fetchedAt: new Date().toISOString() } : null;
+  const merge = (s: SetupSnapshot): SetupSnapshot => (own.length ? { ...s, rows: [...s.rows, ...own].sort((a, b) => a.startedAt.localeCompare(b.startedAt)) } : s);
   const now = Date.now();
   const key = `${sinceMs}|${untilMs}`;
-  if (cache && cache.key === key && now - cache.at < 30_000) return cache.snap;
+  if (cache && cache.key === key && now - cache.at < 30_000) return merge(cache.snap);
   try {
     const snap = { ok: true, rows: await f(sinceMs, untilMs), fetchedAt: new Date(now).toISOString() };
     cache = { key, at: now, snap };
-    return snap;
+    return merge(snap);
   } catch (e) {
     // keep showing the last good data, flagged as stale
-    if (cache && cache.key === key) return { ...cache.snap, ok: false, error: (e as Error).message };
-    return { ok: false, error: (e as Error).message, rows: [], fetchedAt: new Date(now).toISOString() };
+    if (cache && cache.key === key) return merge({ ...cache.snap, ok: false, error: (e as Error).message });
+    return merge({ ok: false, error: (e as Error).message, rows: [], fetchedAt: new Date(now).toISOString() });
   }
 }
 

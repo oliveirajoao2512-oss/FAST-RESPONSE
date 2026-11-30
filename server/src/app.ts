@@ -21,6 +21,8 @@ import { pushRoutes } from './routes/push.js';
 import { statusBoardRoutes } from './routes/statusBoard.js';
 import { productionRoutes } from './routes/production.js';
 import { productionPanelRoutes } from './routes/productionPanel.js';
+import { pcpRoutes } from './routes/pcp.js';
+import { setupRoutes } from './routes/setup.js';
 import { productionRoundRoutes } from './routes/productionRound.js';
 import { workOrderRoutes } from './routes/workOrders.js';
 
@@ -127,6 +129,8 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(productionRoutes);
   await app.register(productionRoundRoutes);
   await app.register(productionPanelRoutes);
+  await app.register(pcpRoutes);
+  await app.register(setupRoutes);
 
   app.all('/api/*', async (_req, reply) => reply.code(404).send({ erro: 'Rota não encontrada.', codigo: 'nao_encontrado' }));
 

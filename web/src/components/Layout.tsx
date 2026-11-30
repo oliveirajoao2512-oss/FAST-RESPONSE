@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Bell, BellRing, Download, ClipboardList, Factory, Gauge, KeyRound, LayoutList, LogOut, Menu, Plus, Search, Settings,
-  Siren, WifiOff, X, BarChart3, ClipboardCheck, Wrench, Eye, SlidersHorizontal,
+  Siren, WifiOff, X, BarChart3, ClipboardCheck, Wrench, Eye, SlidersHorizontal, CalendarRange,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains, type WoDomain } from '@shared/maintenance';
 import { canReportProduction, canSeeProductionPanel } from '@shared/production';
+import { canProgram, canRunSetup } from '@shared/pcp';
 import { get, post, qs } from '../lib/api';
 import { fmtShort } from '../lib/format';
 import { useMeta } from '../lib/meta';
@@ -85,6 +86,7 @@ export function Layout() {
         <SlidersHorizontal size={18} /><span className="flex-1">Ordens de Ajuste</span>{badge(waitingOa, 'Aguardando aceite')}
       </NavLink>
       {canReportProduction(me, me.area?.slug) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
+ {groups.pcp.tabs.length > 0 && groupLink(groups.pcp)}
       {quality && <NavLink to="/qualidade" className={link}><ClipboardCheck size={18} />Resposta Rápida</NavLink>}
       {groupLink(groups.indicadores)}
       {groups.admin.tabs.length > 0 && groupLink(groups.admin)}
@@ -407,9 +409,15 @@ function useNavGroups() {
       ...(can.viewAudit(me) ? [{ to: '/admin/auditoria', label: 'Auditoria' }] : []),
     ],
   };
+  const pcp: NavGroup = {
+    key: 'pcp', label: 'PCP e Setup', icon: CalendarRange, tabs: [
+      ...(canProgram(me, me.area?.slug) ? [{ to: '/pcp', label: 'Planejamento diário' }] : []),
+      ...(canRunSetup(me, me.area?.slug) ? [{ to: '/setup', label: 'Setup' }] : []),
+    ],
+  };
   const isOn = (t: NavTab) => (t.match ? t.match(pathname) : pathname === t.to || pathname.startsWith(`${t.to}/`));
-  const current = [pendencias, indicadores, admin].find((g) => g.tabs.some(isOn));
-  return { pendencias, indicadores, admin, current, isOn };
+  const current = [pendencias, pcp, indicadores, admin].find((g) => g.tabs.some(isOn));
+  return { pendencias, pcp, indicadores, admin, current, isOn };
 }
 
 function SectionTabs({ areaOverdue }: { areaOverdue: (id: number) => number }) {
