@@ -16,8 +16,8 @@ import { LOSS_COLOR, Stacks, TimeSplit, Trend, type Oee } from './ProductionOee'
  * opens its detail on the side, like in the OS/OA dashboards.
  */
 
-interface PnLine { machine: string; pn: string; planned: number; produced: number; scrap: number; remaining: number; pct: number | null; priority: boolean; note: string | null; op: string | null; entries: number; outOfPlan: boolean }
-interface MachineRow { machine: string; planned: number; produced: number; scrap: number; remaining: number; pct: number | null; priority: boolean; pns: PnLine[] }
+interface PnLine { machine: string; pn: string; planned: number; produced: number; scrap: number; remaining: number; pct: number | null; priority: boolean; note: string | null; op: string | null; entries: number; outOfPlan: boolean; seq: number | null }
+interface MachineRow { machine: string; planned: number; produced: number; scrap: number; remaining: number; pct: number | null; priority: boolean; seq: number | null; pns: PnLine[] }
 interface PanelData {
   from: string; to: string; today: string;
   plans: { days: number; withPlan: number; withoutQty: number };
@@ -233,6 +233,16 @@ function Progress({ planned, produced, fill }: { planned: number; produced: numb
   );
 }
 
+/** the PCP's priority sequence (1 = most urgent); 1 to 10 in red, like the spreadsheet */
+function Seq({ n }: { n: number | null | undefined }) {
+  if (!n) return null;
+  return (
+    <span title={`Sequência de prioridade do PCP: ${n}`} className={cx('ml-1 shrink-0 rounded px-1 text-[10px] font-semibold tabular', n <= 10 ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600')}>
+      #{n}
+    </span>
+  );
+}
+
 function MachinePlan({ rows, closed, onPick }: { rows: MachineRow[]; closed: boolean; onPick: (m: string) => void }) {
   if (!rows.length) return <Empty>Sem plano nem apontamento neste filtro.</Empty>;
   return (
@@ -240,7 +250,7 @@ function MachinePlan({ rows, closed, onPick }: { rows: MachineRow[]; closed: boo
       {rows.map((m) => (
         <li key={m.machine}>
           <button onClick={() => onPick(m.machine)} className="group grid w-full grid-cols-[6rem_1fr_auto] items-center gap-3 rounded-md px-1.5 py-1 text-left text-sm hover:bg-gray-50 sm:grid-cols-[9.5rem_1fr_auto]">
-            <span className="flex items-center gap-1 truncate text-gray-700">{m.priority && <Flame size={13} className="shrink-0 text-orange-700" />}Máq. {m.machine}</span>
+            <span className="flex items-center gap-1 truncate text-gray-700">{m.priority && <Flame size={13} className="shrink-0 text-orange-700" />}Máq. {m.machine}<Seq n={m.seq} /></span>
             <Progress planned={m.planned} produced={m.produced} fill={fillOf(m.pct, closed)} />
             <span className="flex items-center gap-1 whitespace-nowrap text-right tabular">
               <b className="text-gray-900">{n0(m.produced)}</b><span className="text-gray-500">/ {m.planned ? n0(m.planned) : 'fora do plano'}</span>
@@ -348,7 +358,7 @@ function MachineDrill({ machine, d, oee, closed, onClose }: { machine: string; d
                     {m.pns.map((p) => (
                       <tr key={p.pn} className="border-t border-gray-100 align-top">
                         <td className="py-1.5 pr-2">
-                          <div className="flex items-center gap-1 font-medium">{p.priority && <Flame size={13} className="text-orange-700" />}{p.pn}</div>
+                          <div className="flex items-center gap-1 font-medium">{p.priority && <Flame size={13} className="text-orange-700" />}{p.pn}<Seq n={p.seq} /></div>
                           <div className="text-[11px] text-gray-500">{[p.op && `OP ${p.op}`, p.note, p.outOfPlan && 'fora do plano'].filter(Boolean).join(' · ')}</div>
                         </td>
                         <td className="text-right tabular">{n0(p.planned)}</td>

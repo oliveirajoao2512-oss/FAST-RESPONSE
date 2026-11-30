@@ -10,9 +10,9 @@ export const pcpAccess = { adminOnly: true };
 /** who writes and publishes the daily program */
 export const canProgram = (a: { role: string }, areaSlug: string | null | undefined) =>
   a.role === 'admin' || (!pcpAccess.adminOnly && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
-/** who runs setups (start, finish, release production) */
+/** who runs setups (start, finish, release production); the Setup profile always, even during the preview */
 export const canRunSetup = (a: { role: string }, areaSlug: string | null | undefined) =>
-  a.role === 'admin' || (!pcpAccess.adminOnly && (a.role === 'plant_manager' || ((a.role === 'gestor' || a.role === 'lider') && areaSlug === 'producao')));
+  a.role === 'admin' || a.role === 'setupista' || (!pcpAccess.adminOnly && (a.role === 'plant_manager' || ((a.role === 'gestor' || a.role === 'lider') && areaSlug === 'producao')));
 
 /** the spreadsheet's factor: pieces per shift = pieces per hour × productive hours × 0,82 */
 export const PCP_EFFICIENCY = 0.82;

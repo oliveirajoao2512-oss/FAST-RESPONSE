@@ -55,6 +55,21 @@ export function App() {
   }
   if (me.mustChangePassword) return <ChangePasswordPage forced />;
   // maintainers only see the maintenance orders, process technicians only the adjustment orders (the server refuses everything else too)
+  // the setup team: the Setup board, and opening and following maintenance and adjustment orders
+  if (me.role === 'setupista') {
+    return (
+      <Routes>
+        <Route element={<MaintainerLayout domain="setup" />}>
+          <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />
+          <Route path="os" element={osPage} />
+          <Route path="ajustes" element={adjPage} />
+          <Route path="notificacoes" element={<NotificationsPage />} />
+          <Route path="trocar-senha" element={<ChangePasswordPage />} />
+          <Route path="*" element={<Navigate to="/setup" replace />} />
+        </Route>
+      </Routes>
+    );
+  }
   if (me.role === 'manutentor' || me.role === 'tecnico_processo') {
     const domain = me.role === 'manutentor' ? 'manutencao' : 'ajuste';
     const home = WO_DOMAIN[domain].path;

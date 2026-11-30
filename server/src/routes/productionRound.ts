@@ -140,9 +140,9 @@ export async function productionRoundRoutes(app: FastifyInstance) {
     await tx(async (db) => {
       const p = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, file_name, uploaded_by) VALUES ($1, $2, $3) RETURNING id`, [date, name.slice(0, 200), u.id], db);
       for (const i of mapped.filter((x) => x.code)) {
-        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority)
-                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [p!.id, i.code, i.pn, i.shifts, i.cycleSeconds, i.cavities, i.op, i.qty, i.note?.slice(0, 300) ?? null, i.priority], db);
+        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq)
+                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [p!.id, i.code, i.pn, i.shifts, i.cycleSeconds, i.cavities, i.op, i.qty, i.note?.slice(0, 300) ?? null, i.priority, i.seq ?? null], db);
       }
       await audit(db, { actorId: u.id, action: 'producao.planejamento', entityType: 'production_plan', entityId: p!.id, data: { date, file: name, itens: mapped.length } });
     });

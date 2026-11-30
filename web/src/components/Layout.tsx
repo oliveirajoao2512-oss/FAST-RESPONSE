@@ -281,26 +281,35 @@ const MenuItem = ({ onClick, children }: { onClick: () => void; children: ReactN
 );
 
 /** Shell for maintainers and process technicians: only their order module, notifications and their own account. */
-export function MaintainerLayout({ domain }: { domain: WoDomain }) {
+/** a module of the order-only profiles: an order module, or the Setup board (Setup profile) */
+type OnlyModule = WoDomain | 'setup';
+const MODULE_NAV: Record<OnlyModule, { path: string; title: string; icon: ReactNode }> = {
+  manutencao: { path: WO_DOMAIN.manutencao.path, title: WO_DOMAIN.manutencao.title, icon: <Wrench size={15} /> },
+  ajuste: { path: WO_DOMAIN.ajuste.path, title: WO_DOMAIN.ajuste.title, icon: <SlidersHorizontal size={15} /> },
+  setup: { path: '/setup', title: 'Setup', icon: <CalendarRange size={15} /> },
+};
+
+export function MaintainerLayout({ domain }: { domain: OnlyModule }) {
   const conn = useRealtime(true);
+  const tabs: OnlyModule[] = domain === 'setup' ? ['setup', 'manutencao', 'ajuste'] : [domain, domain === 'manutencao' ? 'ajuste' : 'manutencao'];
   return (
     <div className="flex h-full flex-col">
       <PreviewBanner />
       <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-gray-200 bg-white px-3 py-2 sm:px-4">
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white">{domain === 'ajuste' ? <SlidersHorizontal size={18} /> : <Wrench size={18} />}</span>
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white">{domain === 'ajuste' ? <SlidersHorizontal size={18} /> : domain === 'setup' ? <CalendarRange size={18} /> : <Wrench size={18} />}</span>
         <div className="flex-1 leading-tight">
           <div className="font-bold">Fast Response</div>
-          <div className="text-xs text-gray-500">{WO_DOMAIN[domain].title}</div>
+          <div className="text-xs text-gray-500">{MODULE_NAV[domain].title}</div>
         </div>
         <NotificationsBell />
         <UserMenu />
       </header>
       <nav className="flex gap-1 border-b border-gray-200 bg-white px-3 sm:px-4" aria-label="Módulos">
-        {([domain, domain === 'manutencao' ? 'ajuste' : 'manutencao'] as WoDomain[]).map((d) => (
-          <NavLink key={d} to={WO_DOMAIN[d].path}
-            className={({ isActive }) => cx('flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium', isActive ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-600 hover:text-gray-900')}>
-            {d === 'ajuste' ? <SlidersHorizontal size={15} /> : <Wrench size={15} />}
-            {WO_DOMAIN[d].title}
+        {tabs.map((d) => (
+          <NavLink key={d} to={MODULE_NAV[d].path}
+            className={({ isActive }) => cx('flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium', isActive ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-600 hover:text-gray-900')}>
+            {MODULE_NAV[d].icon}
+            {MODULE_NAV[d].title}
           </NavLink>
         ))}
       </nav>
@@ -318,13 +327,14 @@ export function MaintainerLayout({ domain }: { domain: WoDomain }) {
   );
 }
 
-const PREVIEW_ROLES: Role[] = ['gestor', 'lider', 'colaborador', 'manutentor', 'tecnico_processo', 'plant_manager'];
+const PREVIEW_ROLES: Role[] = ['gestor', 'lider', 'colaborador', 'manutentor', 'tecnico_processo', 'setupista', 'plant_manager'];
 const PREVIEW_HINT: Partial<Record<Role, string>> = {
   gestor: 'Gestor de Manutenção comanda a fila de OS e vê o dashboard dela; o de Processos, o das Ordens de Ajuste; o de Qualidade, a Resposta Rápida.',
   lider: 'O líder enxerga e age nas pendências da própria área.',
   colaborador: 'O colaborador vê as pendências e age nas que são dele.',
   manutentor: 'O manutentor atua nas Ordens de Manutenção; também pode abrir e acompanhar Ordens de Ajuste.',
   tecnico_processo: 'O processista atua nas Ordens de Ajuste; também pode abrir e acompanhar Ordens de Manutenção.',
+  setupista: 'O Setup usa o quadro de Setup (iniciar, finalizar com checklist, liberar a produção) e pode abrir e acompanhar OS e OA.',
   plant_manager: 'O plant manager tem permissões de gestor na planta inteira e vê o Painel da planta.',
 };
 

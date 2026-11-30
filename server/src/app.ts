@@ -40,11 +40,16 @@ const ORDER_ONLY: Partial<Record<Role, { routes: RegExp; message: string }>> = {
     routes: /^\/api\/(auth\/|oa(\/|\?|$)|os(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
     message: 'Seu acesso é somente às Ordens de Ajuste e de Manutenção.',
   },
+  // the setup team: the Setup board, and opening (and following) maintenance and adjustment orders
+  setupista: {
+    routes: /^\/api\/(auth\/|setup(\/|\?|$)|os(\/|\?|$)|oa(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
+    message: 'Seu acesso é somente ao Setup e à abertura de Ordens de Manutenção e de Ajuste.',
+  },
 };
 
 /** Cookie set by the web app while an administrator previews another profile: "role" or "role:areaId". */
 const PREVIEW_COOKIE = 'fr_view_as';
-const PREVIEW = /^(gestor|lider|colaborador|manutentor|tecnico_processo)(?::(\d{1,6}))?$/;
+const PREVIEW = /^(gestor|lider|colaborador|manutentor|tecnico_processo|setupista)(?::(\d{1,6}))?$/;
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({

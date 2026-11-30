@@ -1,6 +1,6 @@
 // Domain constants shared by server and web. Server is the source of truth for every rule.
 
-export const ROLES = ['admin', 'gestor', 'lider', 'colaborador', 'manutentor', 'tecnico_processo', 'plant_manager'] as const;
+export const ROLES = ['admin', 'gestor', 'lider', 'colaborador', 'manutentor', 'tecnico_processo', 'plant_manager', 'setupista'] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Administrador',
@@ -10,6 +10,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   manutentor: 'Manutentor',
   tecnico_processo: 'Processista',
   plant_manager: 'Plant Manager',
+  setupista: 'Setup',
 };
 
 export const STATUSES = [
@@ -125,5 +126,5 @@ export const NOTIFICATION_TYPES = [
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
-/** Roles that only use one work-order module and nothing else of the system. */
-export const ORDER_ONLY_ROLES: Role[] = ['manutentor', 'tecnico_processo'];
+/** Roles that only use their own module (work orders, or the Setup board) and nothing else of the system. */
+export const ORDER_ONLY_ROLES: Role[] = ['manutentor', 'tecnico_processo', 'setupista'];

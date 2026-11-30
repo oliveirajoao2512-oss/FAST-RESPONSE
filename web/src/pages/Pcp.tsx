@@ -16,7 +16,7 @@ import { tz } from '../lib/format';
 
 interface Item {
   machine: string; pn: string; op: string | null; shifts: number[]; hours: number[]; operators: number[]; plannedQty: number[];
-  qtyManual: boolean; cycleSeconds: number | null; cavities: number; priority: number; dueAt: string | null; note: string | null;
+  qtyManual: boolean; cycleSeconds: number | null; cavities: number; priority: number; seq?: number | null; dueAt: string | null; note: string | null;
 }
 interface Program {
   date: string; weekday: number; defaultHours: number[];
@@ -96,7 +96,7 @@ export function PcpPage() {
     }));
   };
   const blank = (machine = ''): Row => withKey({ machine, pn: '', op: null, shifts: [1, 2, 3].filter((t) => (d?.defaultHours[t - 1] ?? 0) > 0), hours: d?.defaultHours ?? [7, 7, 7],
-    operators: [1, 1, 1], plannedQty: [0, 0, 0], qtyManual: false, cycleSeconds: null, cavities: 1, priority: 0, dueAt: null, note: null });
+    operators: [1, 1, 1], plannedQty: [0, 0, 0], qtyManual: false, cycleSeconds: null, cavities: 1, priority: 0, seq: null, dueAt: null, note: null });
 
   const startFromPrevious = async () => {
     setBusy('base');
@@ -220,7 +220,7 @@ export function PcpPage() {
 
           <ProgramTable rows={sorted!} machines={d.machines} machineOrder={machineOrder} pnsOf={std.pnsOf} needOf={needOf}
             onChange={update} onRemove={(k) => edit(rows.filter((x) => x.key !== k))}
-            onDuplicate={(row) => { const i = rows.findIndex((x) => x.key === row.key); const next = [...rows]; next.splice(i + 1, 0, { ...blank(row.machine), shifts: row.shifts, hours: row.hours }); edit(next); }} />
+            onDuplicate={(row) => { const i = rows.findIndex((x) => x.key === row.key); const next = [...rows]; next.splice(i + 1, 0, { ...blank(row.machine), shifts: row.shifts, hours: row.hours, seq: row.seq ?? null }); edit(next); }} />
           {!rows.length && <Empty>Sem linhas. Use "+ Linha" ou copie o dia anterior.</Empty>}
         </>)}
       </>)}
@@ -269,7 +269,7 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, onChange, o
           <tr>
             <th className="px-2 py-2">Máquina</th><th className="px-2">Part number</th><th className="px-2 text-center">Turnos</th>
             <th className="px-2 text-right">Ciclo · cav</th><th className="px-2 text-center">Horas T1 · T2 · T3</th><th className="px-2 text-center">Quantidade T1 · T2 · T3</th>
-            <th className="px-2">OP</th><th className="px-2">Prioridade</th><th className="px-2">Observação</th><th />
+            <th className="px-2">OP</th><th className="px-2" title="Sequência de prioridade (1 = mais urgente), o número das colunas T1/T2/T3 da planilha">Seq.</th><th className="px-2">Prioridade</th><th className="px-2">Observação</th><th />
           </tr>
         </thead>
         <tbody>
@@ -322,6 +322,11 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, onChange, o
                   <div className="mt-0.5 text-center text-[10px] text-gray-500">{r.qtyManual ? 'digitada' : 'pelo ciclo × horas × 82%'}</div>
                 </td>
                 <td className="px-2 py-1.5"><Input value={r.op ?? ''} onChange={(e) => onChange(r.key, { op: e.target.value || null })} className="h-9 !px-1.5 !py-1 text-[13px] !w-[5.5rem]" aria-label="OP" /></td>
+                <td className="px-2 py-1.5">
+                  <Input inputMode="numeric" value={r.seq ?? ''} title="Sequência de prioridade: 1 = mais urgente; 1 a 10 ficam em vermelho"
+                    onChange={(e) => { const v = Number(e.target.value.replace(/\D/g, '').slice(0, 2)); onChange(r.key, { seq: v >= 1 ? v : null }); }}
+                    className={cx('h-9 !px-1 !py-1 text-[13px] !w-[3rem] text-center tabular', !!r.seq && r.seq <= 10 && 'font-semibold text-red-700 ring-1 ring-red-200')} aria-label="Sequência" />
+                </td>
                 <td className="px-2 py-1.5">
                   <Select value={r.priority} onChange={(e) => onChange(r.key, { priority: Number(e.target.value) })} className={cx('h-9 !py-1 !pl-1.5 !pr-7 text-[13px] !w-[7.6rem] ring-1', PRIO_STYLE[r.priority])} aria-label="Prioridade">
                     {PRIORITY_LABEL.map((l, k) => <option key={k} value={k}>{l}</option>)}

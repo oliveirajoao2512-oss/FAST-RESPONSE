@@ -18,8 +18,8 @@ import { shiftOfHour } from './productionRound.js';
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-interface Line { machine: string; pn: string; planned: number; produced: number; scrap: number; priority: boolean; note: string | null; op: string | null; entries: number; plannedShifts: number }
-const emptyLine = (machine: string, pn: string): Line => ({ machine, pn, planned: 0, produced: 0, scrap: 0, priority: false, note: null, op: null, entries: 0, plannedShifts: 0 });
+interface Line { machine: string; pn: string; planned: number; produced: number; scrap: number; priority: boolean; note: string | null; op: string | null; entries: number; plannedShifts: number; seq: number | null }
+const emptyLine = (machine: string, pn: string): Line => ({ machine, pn, planned: 0, produced: 0, scrap: 0, priority: false, note: null, op: null, entries: 0, plannedShifts: 0, seq: null });
 
 export async function productionPanelRoutes(app: FastifyInstance) {
   app.get('/api/producao/painel', async (req) => {
@@ -49,7 +49,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
          FROM production_plans p WHERE p.plan_date BETWEEN $1::date AND $2::date ORDER BY p.plan_date, p.uploaded_at DESC`,
       [from.toISODate(), to.toISODate()]);
     const items = plans.length ? await q<any>(
-      `SELECT plan_id, machine, pn, shifts, op, note, priority, planned_qty::float8[] AS qty FROM production_plan_items WHERE plan_id = ANY($1::int[])`,
+      `SELECT plan_id, machine, pn, shifts, op, note, priority, seq, planned_qty::float8[] AS qty FROM production_plan_items WHERE plan_id = ANY($1::int[])`,
       [plans.map((p) => p.id)]) : [];
     const dateOfPlan = new Map(plans.map((p) => [p.id, p.date]));
     const keep = (machine: string, pn: string) => (!mKey || machineKey(machine) === mKey) && (!pnF || pn.toUpperCase() === pnF);
@@ -65,6 +65,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
       if (!keep(it.machine, it.pn)) continue;
       const line = lineOf(it.machine, it.pn);
       if (it.priority) line.priority = true;
+      if (it.seq && (line.seq == null || it.seq < line.seq)) line.seq = it.seq;
       if (it.note) line.note = it.note;
       if (it.op) line.op = it.op;
       for (const t of it.shifts as number[]) {
@@ -121,10 +122,11 @@ export async function productionPanelRoutes(app: FastifyInstance) {
     const planned = list.reduce((a, l) => a + l.planned, 0);
     const produced = list.reduce((a, l) => a + l.produced, 0);
     const onPlan = list.reduce((a, l) => a + Math.min(l.produced, l.planned), 0);
-    const machines = new Map<string, { machine: string; planned: number; produced: number; scrap: number; priority: boolean; pns: ReturnType<typeof pack>[] }>();
+    const machines = new Map<string, { machine: string; planned: number; produced: number; scrap: number; priority: boolean; seq: number | null; pns: ReturnType<typeof pack>[] }>();
     for (const l of list) {
-      const m = machines.get(machineKey(l.machine)) ?? machines.set(machineKey(l.machine), { machine: l.machine, planned: 0, produced: 0, scrap: 0, priority: false, pns: [] }).get(machineKey(l.machine))!;
+      const m = machines.get(machineKey(l.machine)) ?? machines.set(machineKey(l.machine), { machine: l.machine, planned: 0, produced: 0, scrap: 0, priority: false, seq: null, pns: [] }).get(machineKey(l.machine))!;
       m.planned += l.planned; m.produced += l.produced; m.scrap += l.scrap; m.priority ||= l.priority;
+      if (l.seq && (m.seq == null || l.seq < m.seq)) m.seq = l.seq;
       m.pns.push(pack(l));
     }
     return {

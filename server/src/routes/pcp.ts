@@ -39,6 +39,8 @@ const itemSchema = z.object({
   cycleSeconds: z.coerce.number().positive().max(3600).nullish(),
   cavities: z.coerce.number().int().min(1).max(64).default(1),
   priority: z.number().int().min(0).max(2).default(0),
+  /** priority sequence of the PCP (1 = most urgent), the number of the T1/T2/T3 columns of the spreadsheet */
+  seq: z.coerce.number().int().min(1).max(99).nullish(),
   dueAt: z.string().datetime({ offset: true }).nullish(),
   note: z.string().trim().max(300).nullish(),
 });
@@ -68,7 +70,7 @@ async function standardsMap(db?: Db) {
 }
 
 const ITEM_SQL = `SELECT machine, pn, op, shifts, hours::float8[] AS hours, operators::float8[] AS operators, planned_qty::float8[] AS "plannedQty",
-  qty_manual AS "qtyManual", cycle_seconds::float AS "cycleSeconds", cavities, priority, due_at AS "dueAt", note
+  qty_manual AS "qtyManual", cycle_seconds::float AS "cycleSeconds", cavities, priority, seq, due_at AS "dueAt", note
   FROM pcp_program_items WHERE program_id = $1 ORDER BY position`;
 
 /** the program of the latest date before `date`, else the last uploaded spreadsheet plan, turned into program lines */
@@ -81,12 +83,12 @@ async function previousProgram(date: string): Promise<{ date: string; source: 'p
     return { date: prog.date, source: 'programa', items: (await q<any>(ITEM_SQL, [prog.id])).map(fixItem) };
   }
   if (!plan) return null;
-  const rows = await q<any>(`SELECT machine, pn, op, shifts, cycle_seconds::float AS cycle, cavities, planned_qty::float8[] AS qty, note, priority FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id]);
+  const rows = await q<any>(`SELECT machine, pn, op, shifts, cycle_seconds::float AS cycle, cavities, planned_qty::float8[] AS qty, note, priority, seq FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id]);
   return {
     date: plan.date, source: 'planilha', items: rows.map((r) => ({
       machine: r.machine, pn: r.pn, op: r.op, shifts: r.shifts, hours: [7, 7, 7], operators: [1, 1, 1],
       plannedQty: r.qty ?? [0, 0, 0], qtyManual: false, cycleSeconds: r.cycle, cavities: r.cavities ?? 1,
-      priority: priorityFromNote(r.note) || (r.priority ? 1 : 0), dueAt: null, note: r.note,
+      priority: priorityFromNote(r.note) || (r.priority ? 1 : 0), seq: r.seq ?? null, dueAt: null, note: r.note,
     })),
   };
 }
@@ -194,7 +196,7 @@ export async function pcpRoutes(app: FastifyInstance) {
       return {
         machine: code, pn: i.pn, op: i.op, shifts: i.shifts, hours: h, operators: i.operators ?? [1, 1, 1],
         plannedQty: qty, qtyManual: qty.some((v, k) => Math.abs(v - auto[k]) > 1), cycleSeconds: cycle, cavities: cav,
-        priority: priorityFromNote(i.note), dueAt: null, note: i.note,
+        priority: priorityFromNote(i.note), seq: i.seq ?? null, dueAt: null, note: i.note,
       };
     });
     return { date, fileName: name, items };
@@ -231,9 +233,9 @@ export async function pcpRoutes(app: FastifyInstance) {
         const code = byPlanKey.get(planMachineKey(l.machine));
         if (!code) continue;
         inPlan++;
-        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [plan!.id, code, l.pn, l.shifts, l.cycleSeconds ?? null, l.cavities, l.op ?? null, l.plannedQty, l.note ?? null, l.priority > 0], db);
+        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [plan!.id, code, l.pn, l.shifts, l.cycleSeconds ?? null, l.cavities, l.op ?? null, l.plannedQty, l.note ?? null, l.priority > 0, l.seq ?? null], db);
       }
       await q(`UPDATE pcp_programs SET published_at = now(), published_by = $2, plan_id = $3, changed_since_publish = false WHERE id = $1`, [programId, u.id, plan!.id], db);
 
@@ -242,6 +244,12 @@ export async function pcpRoutes(app: FastifyInstance) {
         `SELECT id, machine, pn, status FROM setups WHERE program_id = $1 AND status <> 'cancelado'`, [programId], db);
       const k = (m: string, pn: string) => `${machineKey(m)}|${pn.toUpperCase()}`;
       const wanted = new Map(needs.map((n) => [k(n.machine, n.pn), n]));
+      // the setup carries the most urgent sequence among the lines of its machine and PN(s)
+      const seqOf = (machine: string, pn: string) => {
+        const pns = pn.split(' / ').map((x) => x.toUpperCase());
+        const s = lines.filter((l) => machineKey(l.machine) === machineKey(machine) && pns.includes(l.pn.toUpperCase()) && l.seq).map((l) => l.seq!);
+        return s.length ? Math.min(...s) : null;
+      };
       let created = 0, cancelled = 0, kept = 0;
       for (const s of existing) {
         const n = wanted.get(k(s.machine, s.pn));
@@ -249,8 +257,8 @@ export async function pcpRoutes(app: FastifyInstance) {
           wanted.delete(k(s.machine, s.pn));
           kept++;
           if (s.status === 'programado') {
-            await q(`UPDATE setups SET from_pn = $2, planned_shift = $3, planned_at = $4, updated_at = now() WHERE id = $1`,
-              [s.id, n.fromPn, n.shift, shiftStart(date, n.shift, shifts, zone)?.toJSDate() ?? null], db);
+            await q(`UPDATE setups SET from_pn = $2, planned_shift = $3, planned_at = $4, seq = $5, updated_at = now() WHERE id = $1`,
+              [s.id, n.fromPn, n.shift, shiftStart(date, n.shift, shifts, zone)?.toJSDate() ?? null, seqOf(n.machine, n.pn)], db);
           }
         } else if (s.status === 'programado') {
           await q(`UPDATE setups SET status = 'cancelado', note = 'Saiu do planejamento', updated_at = now() WHERE id = $1`, [s.id], db);
@@ -259,9 +267,9 @@ export async function pcpRoutes(app: FastifyInstance) {
       }
       for (const n of wanted.values()) {
         const code = byPlanKey.get(planMachineKey(n.machine)) ?? n.machine;
-        await q(`INSERT INTO setups (machine, pn, from_pn, status, source, plan_date, planned_shift, planned_at, estimated_min, program_id, created_by)
-                 VALUES ($1,$2,$3,'programado','pcp',$4,$5,$6,$7,$8,$9)`,
-          [code, n.pn, n.fromPn, date, n.shift, shiftStart(date, n.shift, shifts, zone)?.toJSDate() ?? null, await estimateSetupMin(code, db), programId, u.id], db);
+        await q(`INSERT INTO setups (machine, pn, from_pn, status, source, plan_date, planned_shift, planned_at, estimated_min, program_id, created_by, seq)
+                 VALUES ($1,$2,$3,'programado','pcp',$4,$5,$6,$7,$8,$9,$10)`,
+          [code, n.pn, n.fromPn, date, n.shift, shiftStart(date, n.shift, shifts, zone)?.toJSDate() ?? null, await estimateSetupMin(code, db), programId, u.id, seqOf(n.machine, n.pn)], db);
         created++;
       }
       await audit(db, { actorId: u.id, action: 'pcp.publicar', entityType: 'pcp_program', entityId: programId, data: { date, linhas: lines.length, setups: needs.length } });
@@ -291,10 +299,10 @@ async function saveProgram(db: Db, date: string, items: ProgramItem[], userId: s
   await q(`DELETE FROM pcp_program_items WHERE program_id = $1`, [p!.id], db);
   let pos = 0;
   for (const it of items) {
-    await q(`INSERT INTO pcp_program_items (program_id, position, machine, pn, op, shifts, hours, operators, planned_qty, qty_manual, cycle_seconds, cavities, priority, due_at, note)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+    await q(`INSERT INTO pcp_program_items (program_id, position, machine, pn, op, shifts, hours, operators, planned_qty, qty_manual, cycle_seconds, cavities, priority, due_at, note, seq)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [p!.id, pos++, it.machine, it.pn, it.op ?? null, it.shifts, it.hours, it.operators, it.plannedQty, it.qtyManual, it.cycleSeconds ?? null, it.cavities,
-        it.priority, it.dueAt ?? null, it.note ?? null], db);
+        it.priority, it.dueAt ?? null, it.note ?? null, it.seq ?? null], db);
   }
   return p!.id;
 }

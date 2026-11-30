@@ -82,6 +82,8 @@ export interface PlanItem {
   note: string | null;
   /** the PCP marks priority in OBSERVAÇÕES ("Super crítico", "crítico") */
   priority: boolean;
+  /** the PCP's priority sequence: the number written in the shift columns (1 = most urgent), the lowest of the shifts */
+  seq?: number | null;
 }
 
 export const isPriorityNote = (note: string | null) => !!note && /CR[IÍ]TIC/i.test(note);
@@ -120,6 +122,7 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
           const hrs = cols[`H${t}`] == null ? null : cells.get(cols[`H${t}`]);
           return v !== '' && v !== 'X' && v !== '0' && !(typeof hrs === 'number' && hrs <= 0);
         });
+        const seqs = shifts.map((t) => num(cells.get(cols[`T${t}`]))).filter((v) => Number.isInteger(v) && v >= 1 && v <= 99);
         const cycle = cols.cycle == null ? NaN : num(cells.get(cols.cycle));
         const cav = cols.cav == null ? 1 : num(cells.get(cols.cav));
         const op = cols.op == null ? '' : text(cells.get(cols.op));
@@ -136,7 +139,7 @@ export function parseDailyPlan(wb: Workbook): { sheet: string | null; items: Pla
         }));
         items.push({
           qty, note: note || null, priority: isPriorityNote(note), hours: per('H', 12), operators: per('M', 50),
-          machine, pn, shifts,
+          seq: seqs.length ? Math.min(...seqs) : null, machine, pn, shifts,
           cycleSeconds: cycle > 0 && cycle <= 3600 ? Math.round(cycle * 100) / 100 : null,
           cavities: Number.isInteger(cav) && cav >= 1 && cav <= 64 ? cav : 1,
           op: op && /\d/.test(op) ? op : null,

@@ -16,7 +16,7 @@ import { useMe } from '../lib/session';
 
 interface SetupItem {
   id: string; machine: string; pn: string; fromPn: string | null; status: SetupState; source: 'pcp' | 'manual' | 'controle_setup';
-  planDate: string | null; plannedShift: number | null; plannedAt: string | null; estimatedMin: number | null;
+  planDate: string | null; plannedShift: number | null; plannedAt: string | null; estimatedMin: number | null; seq: number | null;
   startedAt: string | null; finishedAt: string | null; productionAt: string | null; operatorName: string | null; responsible: string | null;
   toolDelay: boolean; toolReason: string | null; toolJustification: string | null; stopAfter: string | null; note: string | null;
   setupMin: number | null; waitMin: number | null; totalMin: number | null;
@@ -107,7 +107,9 @@ function BoardView() {
                     <div className="text-[11px] text-gray-500">{s.plannedShift ? `${s.plannedShift}º turno` : ''}{overdue ? ' · atrasado' : ''}</div>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold">Máquina {s.machine}</div>
+                    <div className="flex items-center gap-2 font-semibold">Máquina {s.machine}
+                      {s.seq && <span title="Sequência de prioridade do PCP (1 = mais urgente)" className={cx('rounded px-1.5 text-[11px] font-semibold tabular', s.seq <= 10 ? 'bg-red-50 text-red-700 ring-1 ring-red-200' : 'bg-gray-100 text-gray-600')}>prioridade {s.seq}</span>}
+                    </div>
                     <PnLine s={s} />
                   </div>
                   <div className="text-xs text-gray-500">previsto {hm(s.estimatedMin)}</div>

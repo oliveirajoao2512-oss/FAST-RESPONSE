@@ -31,7 +31,7 @@ async function setupGuard(u: SessionUser) {
 }
 
 const SETUP_SQL = `SELECT s.id, s.machine, s.pn, s.from_pn AS "fromPn", s.status, s.source, to_char(s.plan_date, 'YYYY-MM-DD') AS "planDate",
-  s.planned_shift AS "plannedShift", s.planned_at AS "plannedAt", s.estimated_min AS "estimatedMin", s.started_at AS "startedAt",
+  s.planned_shift AS "plannedShift", s.seq, s.planned_at AS "plannedAt", s.estimated_min AS "estimatedMin", s.started_at AS "startedAt",
   s.finished_at AS "finishedAt", s.production_at AS "productionAt", s.operator_name AS "operatorName", r.name AS responsible,
   s.tool_delay AS "toolDelay", s.tool_reason AS "toolReason", s.tool_justification AS "toolJustification",
   s.stop_after AS "stopAfter", s.stop_after_detail AS "stopAfterDetail", s.note, s.checklist
@@ -66,7 +66,7 @@ export async function setupRoutes(app: FastifyInstance) {
     const slug = await setupGuard(u);
     const { timezone: zone } = await getConfig();
     const today = DateTime.now().setZone(zone).startOf('day');
-    const programmed = await q<any>(`${SETUP_SQL} WHERE s.status = 'programado' AND s.plan_date >= $1::date - 3 ORDER BY s.planned_at NULLS LAST, s.machine`, [today.toISODate()]);
+    const programmed = await q<any>(`${SETUP_SQL} WHERE s.status = 'programado' AND s.plan_date >= $1::date - 3 ORDER BY s.plan_date, s.planned_shift NULLS LAST, s.seq NULLS LAST, s.planned_at NULLS LAST, s.machine`, [today.toISODate()]);
     const active = await q<any>(`${SETUP_SQL} WHERE s.status IN ('em_andamento', 'aguardando_producao') ORDER BY s.started_at`);
     const done = await q<any>(`${SETUP_SQL} WHERE s.status = 'finalizado' AND s.production_at >= $1 ORDER BY s.production_at DESC`, [today.toJSDate()]);
     const { maquina } = await placeLists(['maquina']);

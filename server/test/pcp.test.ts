@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mountedAfter, priorityFromNote, setupNeeds, shiftQty } from '../../shared/pcp.js';
 import { q } from '../src/db.js';
 import { setSetupFetcher } from '../src/services/setups.js';
-import { Client, setup } from './helpers.js';
+import { Client, createUser, setup } from './helpers.js';
 
 const ZONE = 'America/Sao_Paulo';
 const line = (machine: string, pn: string, shifts: number[], extra: Record<string, unknown> = {}) => ({
@@ -73,7 +73,7 @@ describe('planejamento diário e setup', () => {
     expect(base.items).toHaveLength(2);
 
     const items = [
-      line('3', '10001099999', [1, 2, 3], { priority: 2, note: 'SUPER CRÍTICO' }),
+      line('3', '10001099999', [1, 2, 3], { priority: 2, note: 'SUPER CRÍTICO', seq: 4 }),
       line('20', '10001059901', [1, 2, 3]),
       line('MONT', '10002001708', [1]),
     ];
@@ -94,7 +94,9 @@ describe('planejamento diário e setup', () => {
 
     const board = (await admin.get('/api/setup/quadro')).body;
     const s = board.programmed.find((x: any) => x.machine === '3');
-    expect(s).toMatchObject({ pn: '10001099999', fromPn: '10001044114', plannedShift: 1, source: 'pcp', estimatedMin: 150 });
+    expect(s).toMatchObject({ pn: '10001099999', fromPn: '10001044114', plannedShift: 1, source: 'pcp', estimatedMin: 150, seq: 4 });
+    expect(draft.items[0].seq).toBe(4);
+    expect((await q<any>(`SELECT i.seq FROM production_plan_items i JOIN production_plans p ON p.id = i.plan_id WHERE p.plan_date = $1 AND i.machine = '3'`, [date]))[0].seq).toBe(4);
     expect(DateTime.fromISO(s.plannedAt).setZone(ZONE).toFormat('yyyy-MM-dd HH:mm')).toBe(`${date} 06:00`);
 
     // publishing again does not duplicate; taking the change out cancels the programmed setup
@@ -125,6 +127,20 @@ describe('planejamento diário e setup', () => {
     // the next estimate for machine 3 uses its history
     const { estimateSetupMin } = await import('../src/routes/pcp.js');
     expect(await estimateSetupMin('3')).toBe(180);
+  });
+
+  it('perfil Setup: usa o quadro de Setup e abre OS/OA, sem o resto do sistema', async () => {
+    const u = await createUser('Setupista Teste', 'setupista', null);
+    const st = await new Client(ctx.app).login(u.email);
+    expect((await st.get('/api/setup/quadro')).status).toBe(200);
+    expect((await st.get('/api/os')).status).toBe(200);
+    expect((await st.get('/api/oa')).status).toBe(200);
+    expect((await st.get(`/api/pcp/programa?date=${date}`)).status).toBe(403);
+    expect((await st.get('/api/issues')).status).toBe(403);
+    const r = await st.post('/api/setup', { machine: '3', pn: '10001060002', operatorName: 'Setupista Teste' });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: 'em_andamento', machine: '3' });
+    await q(`UPDATE setups SET status = 'cancelado' WHERE id = $1`, [r.body.id]);
   });
 
   it('setup fora do plano entra como parada na conferência de produção', async () => {
