@@ -901,6 +901,9 @@ function LivePreview({ r, round, qty, brk, other }: { r: RoundRow; round: Round;
           ))}
         </ul>
       ) : <p className="text-gray-500">Nenhuma parada registrada nesta máquina nesta hora.</p>}
+      {c && clipped.reduce((t, s) => t + s.minutes, 0) > c.stopMin + 0.5 && (
+        <p className="mt-0.5 text-xs">Paradas ao mesmo tempo contam uma vez só: {min(c.stopMin)} parada no total nesta hora.</p>
+      )}
       {(r.running ?? []).map((o) => (
         <p key={o.ref} className="mt-0.5 text-xs text-gray-500">{o.label}: aberta com a máquina rodando, não conta como parada.</p>
       ))}
