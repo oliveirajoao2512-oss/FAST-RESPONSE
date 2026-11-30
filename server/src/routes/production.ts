@@ -450,6 +450,19 @@ export async function productionRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** takes a PN off a machine (carga máquina): its cycle there stops counting; past reports keep theirs */
+  app.delete('/api/producao/padroes', async (req) => {
+    const u = requireUser(req);
+    const slug = await guard(u);
+    if (!canEditStandards(u, slug)) throw forbidden('A carga máquina é editada pelo gestor de Produção, plant manager ou administrador.');
+    const b = parse(z.object({ machine: z.string().trim().min(1).max(40), pn: z.string().trim().min(1).max(60) }), req.query);
+    const old = await one<any>(`DELETE FROM production_standards WHERE upper(machine) = upper($1) AND upper(pn) = upper($2)
+      RETURNING machine, pn, cycle_seconds::float AS cycle, cavities, source`, [b.machine, b.pn]);
+    if (!old) throw badRequest('Esse PN já não está nessa máquina.');
+    await audit(pool, { actorId: u.id, action: 'producao.padrao_removido', entityType: 'production_standard', entityId: `${old.machine}|${old.pn}`, data: { antes: old } });
+    return { ok: true };
+  });
+
   /**
    * Standard cycles (with cavities) from the PCP spreadsheet. commit=0 only shows what would change. A cycle typed by
    * hand is never overwritten; one that came from the Controle de Ciclo is replaced, since the spreadsheet has cavities.

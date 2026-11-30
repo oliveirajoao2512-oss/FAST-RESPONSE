@@ -263,6 +263,10 @@ export function SettingsPage() {
           <p className="text-xs text-gray-500">{shiftRanges(cfg.shifts.filter((s: Shift) => /^\d{2}:\d{2}$/.test(s.start))).map((s) => `${s.name}: ${shiftSchedule(s)}`).join(' · ')}</p>
         </div>
       </Section>
+      <Section title="PCP e Setup">
+        <p className="text-sm text-gray-600 sm:col-span-2">Enquanto não estiver liberado, só o administrador usa o Planejamento diário e o Setup (o perfil Setup usa o quadro de Setup sempre).</p>
+        <div className="sm:col-span-2">{b('pcp.released', 'Liberar: Plant Manager e gestor de Produção programam; líderes de Produção também fazem setup')}</div>
+      </Section>
       <Section title="Fluxo e encerramento">
         <div className="space-y-2 sm:col-span-2">
           {b('workflow.requireValidation', 'Exigir validação da solução (quem abriu ou líder da área)')}

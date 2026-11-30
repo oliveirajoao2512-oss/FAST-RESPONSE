@@ -4,15 +4,16 @@
  * day and creates the setups that its changes of PN require. Pure rules shared by server and web.
  */
 
-/** preview: only the administrator sees PCP and Setup until João releases them (same pattern as Produção) */
-export const pcpAccess = { adminOnly: true };
-
+/**
+ * Preview: only the administrator sees PCP and Setup until it is released. The release is a setting the administrator
+ * turns on in Administração → Configurações ("pcp.released"), not a code change; the server sends it with the session.
+ */
 /** who writes and publishes the daily program */
-export const canProgram = (a: { role: string }, areaSlug: string | null | undefined) =>
-  a.role === 'admin' || (!pcpAccess.adminOnly && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
+export const canProgram = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
+  a.role === 'admin' || (released && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
 /** who runs setups (start, finish, release production); the Setup profile always, even during the preview */
-export const canRunSetup = (a: { role: string }, areaSlug: string | null | undefined) =>
-  a.role === 'admin' || a.role === 'setupista' || (!pcpAccess.adminOnly && (a.role === 'plant_manager' || ((a.role === 'gestor' || a.role === 'lider') && areaSlug === 'producao')));
+export const canRunSetup = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
+  a.role === 'admin' || a.role === 'setupista' || (released && (a.role === 'plant_manager' || ((a.role === 'gestor' || a.role === 'lider') && areaSlug === 'producao')));
 
 /** the spreadsheet's factor: pieces per shift = pieces per hour × productive hours × 0,82 */
 export const PCP_EFFICIENCY = 0.82;

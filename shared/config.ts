@@ -20,6 +20,11 @@ export interface AppConfig {
     /** "Prazo próximo" warning window, in hours. */
     dueSoonHours: number;
   };
+  /** PCP e Setup (30/11/2026): while not released only the administrator (and the Setup profile, on the board) uses them */
+  pcp: {
+    /** the plant manager and the gestor of Produção program; the líderes of Produção also run setups */
+    released: boolean;
+  };
   workflow: {
     requireValidation: boolean;
     /** Whoever completed the issue may not validate it (unless true). */
@@ -91,6 +96,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     criticalSafetyHours: 4,
     dueSoonHours: 4,
   },
+  pcp: { released: false },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,

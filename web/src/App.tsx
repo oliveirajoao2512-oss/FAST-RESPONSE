@@ -27,6 +27,7 @@ const osPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="manutenc
 const PlantPanelPage = lazy(() => import('./pages/PlantPanel').then((m) => ({ default: m.PlantPanelPage })));
 const ProductionPage = lazy(() => import('./pages/Production').then((m) => ({ default: m.ProductionPage })));
 const PcpPage = lazy(() => import('./pages/Pcp').then((m) => ({ default: m.PcpPage })));
+const PcpLoadPage = lazy(() => import('./pages/PcpLoad').then((m) => ({ default: m.PcpLoadPage })));
 const SetupPage = lazy(() => import('./pages/Setup').then((m) => ({ default: m.SetupPage })));
 const StatusBoardPage = lazy(() => import('./pages/StatusBoard').then((m) => ({ default: m.StatusBoardPage })));
 const adjPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="ajuste" /></Suspense>;
@@ -104,8 +105,9 @@ export function App() {
         {canReportProduction(me, me.area?.slug) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
         {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<OrdersAnalyticsPage />} />}
-        {canProgram(me, me.area?.slug) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
-        {canRunSetup(me, me.area?.slug) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}
+        {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
+        {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
+        {canRunSetup(me, me.area?.slug, me.pcpReleased) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}
         <Route path="ranking" element={<RankingPage />} />
         {can.viewReports(me) && <Route path="relatorios" element={<ReportsPage />} />}
         <Route path="notificacoes" element={<NotificationsPage />} />

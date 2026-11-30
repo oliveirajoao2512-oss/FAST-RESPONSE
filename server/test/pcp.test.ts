@@ -139,6 +139,20 @@ describe('planejamento diário e setup', () => {
     expect((await lider.post('/api/pcp/carga-maquina', { machine: '3', pn: '10001077701' })).status).toBe(403);
   });
 
+  it('liberação pelas Configurações (sem mexer no código) e carga máquina editável', async () => {
+    expect((await lider.get('/api/setup/quadro')).status).toBe(403);
+    expect((await admin.put('/api/admin/settings', { config: { pcp: { released: true } } })).status).toBe(200);
+    expect((await lider.get('/api/setup/quadro')).status).toBe(200);
+    expect((await lider.get(`/api/pcp/programa?date=${date}`)).status).toBe(403); // líder runs setups, does not program
+    expect((await lider.get('/api/auth/me')).body.user.pcpReleased).toBe(true);
+    await admin.put('/api/admin/settings', { config: { pcp: { released: false } } });
+    expect((await lider.get('/api/setup/quadro')).status).toBe(403);
+    // taking a PN off a machine
+    await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('20', '10001088801', 30, 1, 'manual')`);
+    expect((await admin.req('DELETE', '/api/producao/padroes?machine=20&pn=10001088801')).status).toBe(200);
+    expect((await admin.req('DELETE', '/api/producao/padroes?machine=20&pn=10001088801')).status).toBe(400);
+  });
+
   it('perfil Setup: usa o quadro de Setup e abre OS/OA, sem o resto do sistema', async () => {
     const u = await createUser('Setupista Teste', 'setupista', null);
     const st = await new Client(ctx.app).login(u.email);

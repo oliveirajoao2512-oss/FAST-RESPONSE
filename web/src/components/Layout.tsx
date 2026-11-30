@@ -421,8 +421,8 @@ function useNavGroups() {
   };
   const pcp: NavGroup = {
     key: 'pcp', label: 'PCP e Setup', icon: CalendarRange, tabs: [
-      ...(canProgram(me, me.area?.slug) ? [{ to: '/pcp', label: 'Planejamento diário' }] : []),
-      ...(canRunSetup(me, me.area?.slug) ? [{ to: '/setup', label: 'Setup' }] : []),
+      ...(canProgram(me, me.area?.slug, me.pcpReleased) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
+      ...(canRunSetup(me, me.area?.slug, me.pcpReleased) ? [{ to: '/setup', label: 'Setup' }] : []),
     ],
   };
   const isOn = (t: NavTab) => (t.match ? t.match(pathname) : pathname === t.to || pathname.startsWith(`${t.to}/`));

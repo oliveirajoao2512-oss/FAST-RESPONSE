@@ -15,6 +15,8 @@ export interface Me extends Actor {
   area: { id: number; name: string; slug: string } | null;
   /** Administrator previewing another profile (read-only). */
   preview?: boolean;
+  /** PCP e Setup released to the plant manager and Produção (setting pcp.released) */
+  pcpReleased?: boolean;
 }
 
 interface SessionValue {

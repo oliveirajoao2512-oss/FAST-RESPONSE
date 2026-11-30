@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, Copy, FileSpreadsheet, Flame, Plus, RotateCcw, Send, Trash2, Wrench } from 'lucide-react';
 import { DateTime } from 'luxon';
+import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type SetupNeed } from '@shared/pcp';
 import { Button, cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
@@ -243,7 +244,7 @@ export function PcpPage() {
           {outOfLoad.length > 0 && (
             <div className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200">
               <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-amber-900"><AlertTriangle size={15} />Fora da carga máquina</h3>
-              <p className="mb-2 text-xs text-amber-900">Estes PNs estão cadastrados em outra máquina. Confira se a máquina está certa; se a troca for de propósito, libere o PN nesta máquina.</p>
+              <p className="mb-2 text-xs text-amber-900">Estes PNs estão cadastrados em outra máquina. Confira se a máquina está certa; se a troca for de propósito, libere o PN nesta máquina (na linha) ou ajuste a <Link to="/carga-maquina" className="font-semibold underline">Carga máquina</Link>.</p>
               <ul className="flex flex-wrap gap-2 text-xs">
                 {outOfLoad.map((x) => (
                   <li key={x.key} className="rounded-lg bg-white px-2.5 py-1.5 text-amber-900 ring-1 ring-amber-200">

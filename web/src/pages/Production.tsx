@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Factory, Info, Pencil, Save, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Factory, Info, Pencil, Save, Trash2, Upload } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -7,7 +7,7 @@ import {
 } from '@shared/production';
 import { normalizePn } from '@shared/maintenance';
 import { shiftOf } from '@shared/shifts';
-import { errorMessage, get, patch, post, put, qs } from '../lib/api';
+import { api, errorMessage, get, patch, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
 import { OeeDashboard } from './ProductionOee';
 import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Segmented, Select, Spinner } from '../components/ui';
@@ -18,7 +18,7 @@ import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Segmented, Sele
  */
 
 interface Standard { machine: string; pn: string; cycleSeconds: number; cavities: number; source: 'manual' | 'controle_ciclo' | 'planilha_pcp'; updatedAt: string; description: string | null }
-interface Options {
+export interface Options {
   machines: string[]; standards: Standard[]; shifts: any[]; timezone: string; canEditStandards: boolean;
   last: { machine: string; pn: string; periodEnd: string }[];
 }
@@ -441,9 +441,15 @@ function EditEntry({ e, options, onClose }: { e: Entry; options: Options; onClos
 
 /* ------------------------------------------------------------------ ciclos padrão */
 
-function StandardsSection({ o }: { o: Options }) {
+/** carga máquina: which PN runs on which machine, with cycle and cavities (also the PCP's "Carga máquina" tab) */
+export function StandardsSection({ o, title = 'Ciclos padrão por máquina e PN', alwaysOpen = false }: { o: Options; title?: string; alwaysOpen?: boolean }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(alwaysOpen);
+  const open = alwaysOpen || openState;
+  const remove = useMutation({
+    mutationFn: (s: { machine: string; pn: string }) => api('DELETE', `/api/producao/padroes${qs({ machine: s.machine, pn: s.pn })}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['producao'] }),
+  });
   const [filter, setFilter] = useState('');
   const [pcp, setPcp] = useState(false);
   const [form, setForm] = useState({ machine: '', pn: '', cycleSeconds: '', cavities: '1' });
@@ -460,7 +466,7 @@ function StandardsSection({ o }: { o: Options }) {
   return (
     <>
     {pcp && <PcpImportModal onClose={() => setPcp(false)} />}
-    <Card title={<button className="flex items-center gap-2" onClick={() => setOpen((v) => !v)}>Ciclos padrão por máquina e PN <span className="rounded-full bg-gray-100 px-2 text-xs text-gray-600">{o.standards.length}</span><ChevronDown className={cx('h-4 w-4 text-gray-400', open && 'rotate-180')} /></button>}
+    <Card title={<button className="flex items-center gap-2" onClick={() => setOpen((v) => !v)}>{title} <span className="rounded-full bg-gray-100 px-2 text-xs text-gray-600">{o.standards.length}</span>{!alwaysOpen && <ChevronDown className={cx('h-4 w-4 text-gray-400', open && 'rotate-180')} />}</button>}
       actions={open && o.canEditStandards ? (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" kind="primary" onClick={() => setPcp(true)}><Upload className="h-3.5 w-3.5" />Importar planilha do PCP</Button>
@@ -489,11 +495,12 @@ function StandardsSection({ o }: { o: Options }) {
             </div>
           )}
           {saveStd.error && <p className="text-sm text-red-700">{errorMessage(saveStd.error)}</p>}
+          {remove.error && <p className="text-sm text-red-700">{errorMessage(remove.error)}</p>}
           <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtrar por máquina, PN ou descrição" />
           {rows.length === 0 ? <Empty>Nenhum ciclo padrão {term ? 'nesse filtro' : 'cadastrado ainda'}.</Empty> : (
             <div className="max-h-96 overflow-auto rounded-lg border border-gray-200">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-gray-50 text-left text-xs text-gray-500"><tr><th className="px-3 py-2">Máquina</th><th className="px-3 py-2">PN</th><th className="px-3 py-2">Ciclo</th><th className="px-3 py-2">Origem</th></tr></thead>
+                <thead className="sticky top-0 bg-gray-50 text-left text-xs text-gray-500"><tr><th className="px-3 py-2">Máquina</th><th className="px-3 py-2">PN</th><th className="px-3 py-2">Ciclo</th><th className="px-3 py-2">Origem</th>{o.canEditStandards && <th />}</tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {rows.map((s) => (
                     <tr key={s.machine + s.pn} className={o.canEditStandards ? 'cursor-pointer hover:bg-gray-50' : ''}
@@ -502,6 +509,13 @@ function StandardsSection({ o }: { o: Options }) {
                       <td className="px-3 py-1.5">{s.pn}{s.description && <span className="block text-xs text-gray-500">{s.description}</span>}</td>
                       <td className="px-3 py-1.5 tabular">{cycleText(s)}</td>
                       <td className="px-3 py-1.5 text-xs text-gray-500">{s.source === 'controle_ciclo' ? 'Controle de Ciclo' : s.source === 'planilha_pcp' ? 'Planilha do PCP' : 'digitado'}</td>
+                      {o.canEditStandards && (
+                        <td className="px-2 py-1.5 text-right">
+                          <button type="button" title="Tirar este PN desta máquina" disabled={remove.isPending}
+                            onClick={(e) => { e.stopPropagation(); if (window.confirm(`Tirar o PN ${s.pn} da máquina ${s.machine}? O ciclo dele nesta máquina deixa de valer (os apontamentos já feitos não mudam).`)) remove.mutate(s); }}
+                            className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

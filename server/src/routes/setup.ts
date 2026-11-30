@@ -26,7 +26,7 @@ const slugOf = async (u: SessionUser) =>
   u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug ?? null;
 async function setupGuard(u: SessionUser) {
   const slug = await slugOf(u);
-  if (!canRunSetup(u, slug)) throw forbidden('O setup é da equipe de setup e da liderança de Produção (por enquanto só o administrador).');
+  if (!canRunSetup(u, slug, (await getConfig()).pcp.released)) throw forbidden('O setup é da equipe de setup e da liderança de Produção (por enquanto só o administrador).');
   return slug;
 }
 
@@ -74,7 +74,7 @@ export async function setupRoutes(app: FastifyInstance) {
       now: new Date().toISOString(), targetMin: SETUP_TARGET_MIN,
       programmed: programmed.map(shape), active: active.map(shape), done: done.map(shape),
       machines: maquina.map((m) => m.code),
-      canCancel: canProgram(u, slug),
+      canCancel: canProgram(u, slug, (await getConfig()).pcp.released),
       imported: (await one<{ n: number }>(`SELECT count(*)::int AS n FROM setups WHERE source = 'controle_setup'`))!.n,
     };
   });
@@ -167,7 +167,7 @@ export async function setupRoutes(app: FastifyInstance) {
   app.post('/api/setup/:id/cancelar', async (req) => {
     const u = requireUser(req);
     const slug = await setupGuard(u);
-    if (!canProgram(u, slug)) throw forbidden('Só o PCP cancela um setup programado.');
+    if (!canProgram(u, slug, (await getConfig()).pcp.released)) throw forbidden('Só o PCP cancela um setup programado.');
     const { id } = parse(z.object({ id: uuid }), req.params);
     const { reason } = parse(z.object({ reason: z.string().trim().min(3).max(200) }), req.body);
     const s = await load(id);
