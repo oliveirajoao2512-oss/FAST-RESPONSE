@@ -21,6 +21,7 @@ import { optText, parse, uuid } from '../validation.js';
 import { parsePartNumbers } from '../services/partNumberImport.js';
 import { parseTools } from '../services/toolImport.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
+import { importProblems, parseProblems } from '../services/problemImport.js';
 
 const userBody = z.object({
   name: z.string().trim().min(2).max(120),
@@ -315,6 +316,37 @@ export async function adminRoutes(app: FastifyInstance) {
    * the part numbers of the spreadsheet added and blanks filled, so links and edits made here are kept. Without
    * ?commit=1 only previews.
    */
+  /**
+   * "Problemas Diário" spreadsheet → pendências with their real dates (administrator only).
+   * Without ?commit=1 only previews; the field "areas" ({line: areaId}) overrides the suggested area of a line.
+   */
+  app.post('/api/admin/issues/import', async (req) => {
+    const u = requireUser(req);
+    if (!can.manageSettings(u)) throw forbidden();
+    const { commit } = parse(z.object({ commit: z.enum(['0', '1']).default('0') }), req.query);
+    let buf: Buffer | null = null;
+    let areaMap: Record<string, number> = {};
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        if (!/\.(xlsx|xlsm)$/i.test(part.filename)) throw badRequest('Envie a planilha no formato Excel (.xlsx).');
+        buf = await part.toBuffer();
+      } else if (part.fieldname === 'areas') {
+        try { areaMap = z.record(z.string(), z.number().int().positive()).parse(JSON.parse(String(part.value))); } catch { throw badRequest('Áreas inválidas.'); }
+      }
+    }
+    if (!buf) throw badRequest('Selecione a planilha.');
+    let parsed;
+    try { parsed = parseProblems(readXlsx(buf)); } catch (e) {
+      if (e instanceof XlsxError) throw badRequest(e.message);
+      throw e;
+    }
+    if (!parsed.rows.length) throw badRequest('Nenhum problema encontrado. A planilha precisa das colunas "Data" e "Problema".');
+    if (commit !== '1') return { sheet: parsed.sheet, rows: parsed.rows };
+    const cfg = await getConfig();
+    const map = new Map(Object.entries(areaMap).map(([k, v]) => [Number(k), v]));
+    return withTx(u, req.ip, (ctx) => importProblems(ctx, parsed.rows, map, cfg.timezone));
+  });
+
   app.post('/api/admin/tools/import', async (req) => {
     const u = catalog(req);
     const { commit } = parse(z.object({ commit: z.enum(['0', '1']).default('0') }), req.query);

@@ -116,6 +116,9 @@ export interface CreateIssueInput {
   customDueAt?: Date | null;
   customDueReason?: string | null;
   steps?: { title: string; mandatory?: boolean; assigneeId?: string | null; dueAt?: Date | null }[];
+  /** spreadsheet import only (never from the HTTP body): the real opening date of an old problem, and no notifications */
+  importedOpenedAt?: Date | null;
+  silent?: boolean;
 }
 
 export async function createIssue(ctx: Ctx, input: CreateIssueInput) {
@@ -139,7 +142,7 @@ export async function createIssue(ctx: Ctx, input: CreateIssueInput) {
   const area = await one<{ slug: string; name: string }>('SELECT slug, name FROM areas WHERE id = $1', [input.areaId], ctx.db);
   const isSafetyCritical = input.priority === 'critica' && (area!.slug === 'seguranca' || Boolean(category?.is_safety));
 
-  const openedAt = new Date();
+  const openedAt = input.importedOpenedAt ?? new Date();
   const defaultDue = computeDue(openedAt, isSafetyCritical, cfg);
   let dueAt = defaultDue;
   if (input.customDueAt) {
@@ -201,6 +204,7 @@ export async function createIssue(ctx: Ctx, input: CreateIssueInput) {
   if (input.steps?.length) await refreshComplexity(ctx, issue!.id);
 
   ctx.events.push({ type: 'issue.changed', issueId: issue!.id });
+  if (input.silent) return issue!;
 
   if (input.assigneeId) {
     await notify(ctx.db, ctx.events, {
@@ -422,6 +426,20 @@ export async function resolveImpediment(ctx: Ctx, impedimentId: string, resoluti
 }
 
 // ---------------------------------------------------------------- completion, validation, reopen, cancel
+
+/** spreadsheet import: a problem the plant already finished, recorded as concluded on its real date (credited to the responsible) */
+export async function finishImported(ctx: Ctx, id: string, input: { solution: string; completedAt: Date }) {
+  const issue = await lockIssue(ctx, id, null);
+  if (!issue.assignee_id) throw unprocessable('Defina o responsável antes de concluir.');
+  const completedAt = new Date(Math.max(input.completedAt.getTime(), new Date(issue.opened_at).getTime()));
+  await setStatus(ctx, issue, 'concluida', 'Importado da planilha: já finalizado',
+    'solution = $1, criteria_confirmed = true, completed_at = $2, completed_by = $3, validated_at = $2, validated_by = $4',
+    [input.solution.trim() || 'Finalizado (planilha)', completedAt, issue.assignee_id, ctx.actor.id]);
+  await audit(ctx.db, {
+    actorId: ctx.actor.id, action: 'issue.import_finished', entityType: 'issue', entityId: id, issueId: id, ip: ctx.ip,
+    data: { concluida_em: completedAt.toISOString(), creditado_a: issue.assignee_id },
+  });
+}
 
 export async function complete(ctx: Ctx, id: string, version: number | null, input: { solution: string; criteriaConfirmed: boolean; completedAt?: Date | null }) {
   const issue = await lockIssue(ctx, id, version);
