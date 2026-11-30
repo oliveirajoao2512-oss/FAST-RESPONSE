@@ -1,5 +1,6 @@
 import type { FastifyReply } from 'fastify';
 import pg from 'pg';
+import { guardPool } from './db.js';
 import { env } from './env.js';
 
 /**
@@ -18,7 +19,16 @@ export interface RealtimeEvent {
 }
 
 export async function startRealtime() {
-  publisher = new pg.Pool({ connectionString: env.databaseUrl, max: 2 });
+  publisher = guardPool(new pg.Pool({ connectionString: env.databaseUrl, max: 2 }));
+  let stopping = false;
+  stopListening = () => { stopping = true; };
+  const lost = (c: pg.Client) => {
+    // the LISTEN connection ended (error or a plain close by the pooler): without it no screen updates live
+    if (listener !== c || stopping) return;
+    listener = null;
+    c.end().catch(() => {});
+    setTimeout(connect, 2000);
+  };
   const connect = async () => {
     try {
       const c = new pg.Client({ connectionString: env.databaseUrl });
@@ -30,11 +40,9 @@ export async function startRealtime() {
           fanOut(JSON.parse(n.payload));
         } catch {}
       });
-      c.on('error', () => {
-        listener = null;
-        setTimeout(connect, 2000);
-      });
       listener = c;
+      c.on('error', () => lost(c));
+      c.on('end', () => lost(c));
     } catch {
       setTimeout(connect, 2000);
     }
@@ -42,7 +50,10 @@ export async function startRealtime() {
   await connect();
 }
 
+let stopListening = () => {};
+
 export async function stopRealtime() {
+  stopListening();
   await listener?.end().catch(() => {});
   await publisher?.end().catch(() => {});
   listener = null;

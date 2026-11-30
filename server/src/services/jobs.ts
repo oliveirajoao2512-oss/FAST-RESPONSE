@@ -114,15 +114,29 @@ let timer: NodeJS.Timeout | null = null;
 
 export function startJobs(log: { error: (o: unknown, m: string) => void }) {
   if (!env.jobsEnabled) return;
+  // each job on its own: one failing (e.g. the deadline job) no longer stops the OS/OA alerts and the push of that
+  // minute; and a slow run is not started again on top of itself
+  const jobs: [string, () => Promise<unknown>][] = [
+    ['prazos das pendências', () => runDeadlineJobs()],
+    ['cobranças de OS/OA', () => runOrderAlerts()],
+    ['aviso da rodada da hora', () => runProductionRoundNotice()],
+    ['envio de notificações no celular', () => deliverPush()],
+    ['envio de e-mails', () => deliverEmails()],
+  ];
+  let running = false;
   const tick = async () => {
+    if (running) return;
+    running = true;
     try {
-      await runDeadlineJobs();
-      await runOrderAlerts();
-      await runProductionRoundNotice();
-      await deliverPush();
-      await deliverEmails();
-    } catch (e) {
-      log.error(e, 'falha no processamento automático de prazos');
+      for (const [name, run] of jobs) {
+        try {
+          await run();
+        } catch (e) {
+          log.error(e, `falha no processamento automático: ${name}`);
+        }
+      }
+    } finally {
+      running = false;
     }
   };
   setTimeout(tick, 2000);

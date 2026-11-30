@@ -9,6 +9,8 @@ import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 
 const MAX_FAILS = 5;
+/** bcrypt hash of a random string: compared when the login does not exist, to take as long as a real check */
+const DUMMY_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKcEeO5H5pqZ3sK6E6h7KxrDmWm2bKqjQ3fEe';
 const LOCK_MINUTES = 15;
 
 export async function authRoutes(app: FastifyInstance) {
@@ -19,6 +21,8 @@ export async function authRoutes(app: FastifyInstance) {
       `SELECT * FROM users WHERE lower(email) = $1 OR lower(registration) = $1 LIMIT 1`, [login]);
     const fail = () => unauthorized('Usuário ou senha inválidos.');
     if (!user || !user.active) {
+      // same time as a wrong password, so the answer time does not tell which logins exist
+      await verifyPassword(body.password, DUMMY_HASH);
       await audit(pool, { actorId: null, action: 'auth.login_failed', entityType: 'user', data: { login }, ip: req.ip });
       throw fail();
     }

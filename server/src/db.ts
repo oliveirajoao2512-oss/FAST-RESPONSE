@@ -12,14 +12,24 @@ export type Db = pg.Pool | pg.PoolClient;
 
 // Kept small: the Supabase session pooler allows few clients, and during a deploy the old and the new instance are
 // connected at the same time (a full pooler made a deploy fail on 18/11/2026). Idle connections are released quickly.
-export let pool = new pg.Pool({
+export let pool = guardPool(new pg.Pool({
   connectionString: env.databaseUrl,
   max: Number(process.env.DB_POOL_MAX) || 6,
   idleTimeoutMillis: 10_000,
-});
+}));
 
 export function setPool(p: pg.Pool) {
-  pool = p;
+  pool = guardPool(p);
+}
+
+/**
+ * An idle connection the database closes (the Supabase pooler restarting, a network blip) makes the pool emit
+ * 'error'; without a listener Node treats it as unhandled and the whole server stops. The pool drops that connection
+ * and opens a new one on the next query, so logging is enough.
+ */
+export function guardPool(p: pg.Pool) {
+  if (p.listenerCount('error') === 0) p.on('error', (e) => console.error('[db] conexão ociosa encerrada pelo banco:', e.message));
+  return p;
 }
 
 /**

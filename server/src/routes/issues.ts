@@ -267,7 +267,8 @@ export async function issueRoutes(app: FastifyInstance) {
     reply.header('Content-Type', a.mime);
     reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
     reply.header('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`);
-    reply.header('Cache-Control', 'private, max-age=3600');
+    // a file never changes under its id: the browser keeps it instead of downloading it again (bandwidth)
+    reply.header('Cache-Control', 'private, max-age=31536000, immutable');
     return reply.send(data);
   });
 

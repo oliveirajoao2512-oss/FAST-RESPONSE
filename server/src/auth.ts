@@ -90,14 +90,16 @@ export async function revokeUserSessions(userId: string, exceptToken?: string) {
 export async function loadSessionUser(req: FastifyRequest): Promise<SessionUser | null> {
   const token = sessionToken(req);
   if (!token) return null;
+  // a read on every request; "last seen" is written at most every 5 minutes (it was a write on every request, which
+  // the database host counts as traffic and the disk as wear)
   const row = await one<any>(
-    `UPDATE sessions s SET last_seen_at = now()
-       FROM users u
-      WHERE s.id = $1 AND s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > now() AND u.active
-     RETURNING u.id, u.name, u.email, u.role, u.area_id, u.must_change_password`,
+    `SELECT u.id, u.name, u.email, u.role, u.area_id, u.must_change_password, s.last_seen_at < now() - interval '5 minutes' AS stale
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.active`,
     [sha(token)],
   );
   if (!row) return null;
+  if (row.stale) await q(`UPDATE sessions SET last_seen_at = now() WHERE id = $1`, [sha(token)]);
   return {
     id: row.id, name: row.name, email: row.email, role: row.role as Role, areaId: row.area_id,
     mustChangePassword: row.must_change_password,
