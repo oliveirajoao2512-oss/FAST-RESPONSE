@@ -29,6 +29,7 @@ export function useRealtime(enabled: boolean): ConnState {
       if (keys.includes('config')) qc.invalidateQueries({ queryKey: ['meta'] });
       if (keys.includes('quality')) qc.invalidateQueries({ queryKey: ['quality'] });
       if (keys.includes('os')) qc.invalidateQueries({ queryKey: ['os'] });
+      if (keys.includes('setup')) qc.invalidateQueries({ queryKey: ['producao', 'setup'] });
       if (keys.some((k) => k.startsWith('issue'))) {
         // only what can show pendências: production, OS/OA lists and admin catalogs never do (saves bandwidth)
         qc.invalidateQueries({ predicate: (q) => {
@@ -58,6 +59,7 @@ export function useRealtime(enabled: boolean): ConnState {
       es.addEventListener('config.changed', () => schedule('config'));
       es.addEventListener('quality.changed', () => schedule('quality'));
       es.addEventListener('os.changed', () => schedule('os'));
+      es.addEventListener('setup.changed', () => schedule('setup'));
       es.onerror = () => {
         if (!lostAt) lostAt = Date.now();
         setState(navigator.onLine ? 'reconnecting' : 'offline');
