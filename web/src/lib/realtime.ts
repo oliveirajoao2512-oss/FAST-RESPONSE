@@ -30,7 +30,12 @@ export function useRealtime(enabled: boolean): ConnState {
       if (keys.includes('quality')) qc.invalidateQueries({ queryKey: ['quality'] });
       if (keys.includes('os')) qc.invalidateQueries({ queryKey: ['os'] });
       if (keys.some((k) => k.startsWith('issue'))) {
-        qc.invalidateQueries({ predicate: (q) => !['me', 'meta', 'notifications'].includes(String(q.queryKey[0])) });
+        // only what can show pendências: production, OS/OA lists and admin catalogs never do (saves bandwidth)
+        qc.invalidateQueries({ predicate: (q) => {
+          const k = String(q.queryKey[0]);
+          if (k === 'os') return q.queryKey[1] === 'tela';
+          return !['me', 'meta', 'notifications', 'producao', 'settings', 'assets', 'assets-all'].includes(k) && !k.startsWith('admin-');
+        } });
       }
     };
     const schedule = (k: string) => {
