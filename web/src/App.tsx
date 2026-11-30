@@ -1,5 +1,4 @@
 import { lazy, Suspense } from 'react';
-import { OrdersAnalyticsPage } from './pages/OrdersAnalytics';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains } from '@shared/maintenance';
 import { canReportProduction } from '@shared/production';
@@ -12,7 +11,6 @@ import { AuditPage, CatalogsPage, SettingsPage, UsersPage } from './pages/Admin'
 import { ApprovalsPage } from './pages/Approvals';
 import { AreaPage } from './pages/Area';
 import { ChangePasswordPage, LoginPage } from './pages/Auth';
-import { DashboardPage } from './pages/Dashboard';
 import { FastResponsePage } from './pages/FastResponse';
 import { IssuesPage } from './pages/Issues';
 import { MinePage } from './pages/Mine';
@@ -21,6 +19,9 @@ import { RankingPage } from './pages/Ranking';
 import { ReportsPage } from './pages/Reports';
 
 // Quality module loads on demand (only its leaders/managers open it).
+// the chart pages load on demand: the OS/OA, setup and production tablets do not download the chart library
+const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })));
+const OrdersAnalyticsPage = lazy(() => import('./pages/OrdersAnalytics').then((m) => ({ default: m.OrdersAnalyticsPage })));
 const QualityPage = lazy(() => import('./pages/Quality').then((m) => ({ default: m.QualityPage })));
 const WorkOrdersPage = lazy(() => import('./pages/WorkOrders').then((m) => ({ default: m.WorkOrdersPage })));
 const osPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="manutencao" /></Suspense>;
@@ -93,7 +94,7 @@ export function App() {
     <Routes>
       {board && <Route path="tela" element={<Suspense fallback={<Spinner />}><StatusBoardPage /></Suspense>} />}
       <Route element={<Layout />}>
-        <Route index element={<DashboardPage />} />
+        <Route index element={<Suspense fallback={<Spinner />}><DashboardPage /></Suspense>} />
         <Route path="fast-response" element={<FastResponsePage />} />
         <Route path="minhas" element={<MinePage />} />
         <Route path="pendencias" element={<IssuesPage />} />
@@ -104,7 +105,7 @@ export function App() {
         <Route path="ajustes" element={adjPage} />
         {canReportProduction(me, me.area?.slug) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
-        {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<OrdersAnalyticsPage />} />}
+        {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
         {canRunSetup(me, me.area?.slug, me.pcpReleased) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}

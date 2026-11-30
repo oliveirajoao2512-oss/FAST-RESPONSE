@@ -27,7 +27,7 @@ export function FastResponsePage() {
   const qc = useQueryClient();
   const toast = useToast();
   const [areaId, setAreaId] = useState('');
-  const q = useQuery({ queryKey: ['fast-response', areaId], queryFn: () => get(`/api/fast-response${qs({ areaId })}`), refetchInterval: 60_000 });
+  const q = useQuery({ queryKey: ['fast-response', areaId], queryFn: () => get(`/api/fast-response${qs({ areaId })}`), refetchInterval: 300_000 }); // SSE already refreshes it on every change; this is only a safety net
   const [decide, setDecide] = useState<any>(null);
   const [creating, setCreating] = useState(false);
   const openIssue = useOpenIssue();

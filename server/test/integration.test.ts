@@ -194,6 +194,16 @@ describe('4. etapas', () => {
     expect(new Date(i.steps[0].original_due_at).getTime()).toBe(stepDue.getTime());
     expect(new Date(i.due_at).getTime()).toBe(new Date(i.original_due_at).getTime()); // issue deadline untouched
   });
+
+  it('etapa atrasada avisa o responsável uma vez só, mesmo com o job rodando várias vezes', async () => {
+    const id = await newIssue(liderMan, { title: 'Troca de rolamento', areaId: MAN, assigneeId: ctx.users.tecMan.id, steps: [{ title: 'Separar rolamento' }] });
+    const i = await liderMan.issue(id);
+    await q(`UPDATE steps SET assignee_id = $2, due_at = now() - interval '2 hours' WHERE id = $1`, [i.steps[0].id, ctx.users.tecMan.id]);
+    await runDeadlineJobs();
+    await runDeadlineJobs();
+    const n = await q<{ n: number }>(`SELECT count(*)::int AS n FROM notifications WHERE dedupe_key LIKE $1`, [`etapa_atrasada:${i.steps[0].id}:%`]);
+    expect(n[0].n).toBe(1);
+  });
 });
 
 describe('5. transferência entre áreas', () => {

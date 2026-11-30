@@ -69,7 +69,10 @@ export async function runDeadlineJobs(now = new Date()) {
     // 4. Overdue steps → notify step owner once per deadline.
     const steps = await q<any>(
       `SELECT s.id, s.title, s.assignee_id, s.due_at, i.id AS issue_id, i.code FROM steps s JOIN issues i ON i.id = s.issue_id
-        WHERE s.status IN ('pendente','em_andamento','bloqueada') AND s.due_at < $1 AND s.assignee_id IS NOT NULL AND i.status IN ${ACTIVE}`, [now], db);
+        WHERE s.status IN ('pendente','em_andamento','bloqueada') AND s.due_at < $1 AND s.assignee_id IS NOT NULL AND i.status IN ${ACTIVE}
+          -- already told: skip it here instead of trying (and ignoring) the same insert every minute
+          AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = s.assignee_id
+                            AND n.dedupe_key = 'etapa_atrasada:' || s.id || ':' || to_char(s.due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`, [now], db);
     for (const s of steps) {
       await notify(db, events, {
         userIds: [s.assignee_id], type: 'atrasada', issueId: s.issue_id, dedupeKey: `etapa_atrasada:${s.id}:${new Date(s.due_at).toISOString()}`,
