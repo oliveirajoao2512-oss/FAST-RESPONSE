@@ -10,13 +10,13 @@ import type { Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
 import type { SessionUser } from '../context.js';
-import { one, q, tx, type Db } from '../db.js';
+import { one, pool, q, tx, type Db } from '../db.js';
 import { badRequest, forbidden } from '../errors.js';
 import { parseDailyPlan, planDateFromName, planMachineKey } from '../services/productionPlanImport.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
-import { readUpload } from './production.js';
+import { readUpload, validMachine } from './production.js';
 import { placeLists } from './workOrders.js';
 
 /**
@@ -209,6 +209,30 @@ export async function pcpRoutes(app: FastifyInstance) {
     const { items } = parse(bodySchema, req.body);
     await tx((db) => saveProgram(db, date, clean(items), u.id));
     return { ok: true };
+  });
+
+  /**
+   * Carga máquina: which machines each PN may run on are the machine × PN standards (production_standards). The PCP
+   * frees a PN on another machine here, with the cycle typed on the line or the one the PN has on its usual machine.
+   */
+  app.post('/api/pcp/carga-maquina', async (req) => {
+    const u = requireUser(req);
+    await pcpGuard(u);
+    const b = parse(z.object({
+      machine: z.string().trim().min(1).max(40), pn: z.string().trim().min(1).max(60),
+      cycleSeconds: z.coerce.number().positive().max(3600).nullish(), cavities: z.coerce.number().int().min(1).max(64).nullish(),
+    }), req.body);
+    const machine = await validMachine(b.machine);
+    const pn = normalizePn(b.pn) || b.pn.toUpperCase();
+    const other = await one<{ cycle: number; cavities: number }>(
+      `SELECT cycle_seconds::float AS cycle, cavities FROM production_standards WHERE upper(pn) = upper($1) ORDER BY updated_at DESC LIMIT 1`, [pn]);
+    const cycle = b.cycleSeconds ?? other?.cycle;
+    if (!cycle) throw badRequest('Esse PN ainda não tem ciclo padrão: digite o ciclo na linha antes de liberar.');
+    const cav = b.cavities ?? other?.cavities ?? 1;
+    const r = await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source, updated_by) VALUES ($1,$2,$3,$4,'manual',$5)
+      ON CONFLICT (upper(machine), upper(pn)) DO NOTHING RETURNING machine`, [machine, pn, cycle, cav, u.id]);
+    await audit(pool, { actorId: u.id, action: 'pcp.carga_maquina', entityType: 'production_standard', entityId: `${machine}|${pn}`, data: { cycleSeconds: cycle, cavities: cav } });
+    return { ok: true, added: r.length > 0, machine, pn, cycleSeconds: cycle, cavities: cav };
   });
 
   /** saves and publishes: the plan of the day for the hour round and panels, and the setups its changes need */

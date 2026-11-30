@@ -62,7 +62,16 @@ export function PcpPage() {
   const std = useMemo(() => {
     const byMP = new Map<string, Program['standards'][number]>(), byP = new Map<string, Program['standards'][number]>();
     for (const s of d?.standards ?? []) { byMP.set(`${mk(s.machine)}|${s.pn.toUpperCase()}`, s); if (!byP.has(s.pn.toUpperCase())) byP.set(s.pn.toUpperCase(), s); }
-    return { find: (m: string, pn: string) => byMP.get(`${mk(m)}|${pn.toUpperCase()}`) ?? byP.get(pn.toUpperCase()) ?? null, pnsOf: (m: string) => (d?.standards ?? []).filter((s) => mk(s.machine) === mk(m)).map((s) => s.pn) };
+    return {
+      find: (m: string, pn: string) => byMP.get(`${mk(m)}|${pn.toUpperCase()}`) ?? byP.get(pn.toUpperCase()) ?? null,
+      pnsOf: (m: string) => (d?.standards ?? []).filter((s) => mk(s.machine) === mk(m)).map((s) => s.pn),
+      /** carga máquina: the PN is registered on this machine (null), only on others, or nowhere */
+      fit: (m: string, pn: string): Fit | null => {
+        if (byMP.has(`${mk(m)}|${pn.toUpperCase()}`)) return null;
+        const others = (d?.standards ?? []).filter((s) => s.pn.toUpperCase() === pn.toUpperCase()).map((s) => s.machine);
+        return others.length ? { kind: 'outra', others } : { kind: 'novo' };
+      },
+    };
   }, [d?.standards]);
 
   const machineOrder = useMemo(() => new Map((d?.machines ?? []).map((m, i) => [mk(m), i])), [d?.machines]);
@@ -70,6 +79,19 @@ export function PcpPage() {
     if (!rows || !d?.previous) return [];
     return setupNeeds(rows, new Map(Object.entries(d.previous.mounted).map(([k, v]) => [mk(k), v])), new Set(d.machines.map(mk)));
   }, [rows, d?.previous, d?.machines]);
+  /** carga máquina of a running line on one of the plant's machines */
+  const fitOf = (row: Row) => (row.pn && row.shifts.length && machineOrder.has(mk(row.machine)) ? std.fit(row.machine, row.pn) : null);
+  const outOfLoad = (rows ?? []).filter((x) => fitOf(x)?.kind === 'outra');
+  const [loadOk, setLoadOk] = useState(false);
+  const release = async (row: Row) => {
+    setBusy(`carga-${row.key}`);
+    try {
+      const r = await post<{ added: boolean; machine: string }>('/api/pcp/carga-maquina', { machine: row.machine, pn: row.pn, cycleSeconds: row.cycleSeconds, cavities: row.cavities });
+      await qc.invalidateQueries({ queryKey: ['producao', 'pcp', date] });
+      setMsg({ ok: true, text: `PN ${row.pn} liberado na máquina ${r.machine} (carga máquina).` });
+    } catch (e) { setMsg({ ok: false, text: errorMessage(e) }); }
+    setBusy(null);
+  };
   const needOf = (row: Row) => needs.find((n) => mk(n.machine) === mk(row.machine) && n.pn.split(' / ').includes(row.pn.toUpperCase()));
 
   const go = (days: number) => {
@@ -218,7 +240,21 @@ export function PcpPage() {
             </div>
           )}
 
-          <ProgramTable rows={sorted!} machines={d.machines} machineOrder={machineOrder} pnsOf={std.pnsOf} needOf={needOf}
+          {outOfLoad.length > 0 && (
+            <div className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200">
+              <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-amber-900"><AlertTriangle size={15} />Fora da carga máquina</h3>
+              <p className="mb-2 text-xs text-amber-900">Estes PNs estão cadastrados em outra máquina. Confira se a máquina está certa; se a troca for de propósito, libere o PN nesta máquina.</p>
+              <ul className="flex flex-wrap gap-2 text-xs">
+                {outOfLoad.map((x) => (
+                  <li key={x.key} className="rounded-lg bg-white px-2.5 py-1.5 text-amber-900 ring-1 ring-amber-200">
+                    <b>Máq. {x.machine}</b> · {x.pn} · cadastrado em {(fitOf(x) as Extract<Fit, { kind: 'outra' }>).others.join(', ')}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <ProgramTable rows={sorted!} machines={d.machines} machineOrder={machineOrder} pnsOf={std.pnsOf} needOf={needOf} fitOf={fitOf} onRelease={release} busy={busy}
             onChange={update} onRemove={(k) => edit(rows.filter((x) => x.key !== k))}
             onDuplicate={(row) => { const i = rows.findIndex((x) => x.key === row.key); const next = [...rows]; next.splice(i + 1, 0, { ...blank(row.machine), shifts: row.shifts, hours: row.hours, seq: row.seq ?? null }); edit(next); }} />
           {!rows.length && <Empty>Sem linhas. Use "+ Linha" ou copie o dia anterior.</Empty>}
@@ -232,13 +268,20 @@ export function PcpPage() {
       }} />}
       {confirm && rows && (
         <Modal open onClose={() => setConfirm(false)} title={`Publicar o planejamento de ${day.toFormat('dd/MM')}?`}
-          footer={<><Button onClick={() => setConfirm(false)}>Voltar</Button><Button kind="primary" loading={busy === 'pub'} onClick={() => save(true)}>Publicar</Button></>}>
+          footer={<><Button onClick={() => setConfirm(false)}>Voltar</Button><Button kind="primary" loading={busy === 'pub'} disabled={outOfLoad.length > 0 && !loadOk} onClick={() => save(true)}>Publicar</Button></>}>
           <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
             <li>Vira o plano do dia: os tablets da produção e o painel passam a usar este programa.</li>
             <li>{needs.length ? `${needs.length} troca(s) de PN vão para o quadro de Setup com o horário previsto.` : 'Nenhuma troca de PN: nada vai para o Setup.'}</li>
             {noCycle > 0 && <li className="text-amber-800">{noCycle} linha(s) sem ciclo padrão ficam com quantidade zero se você não digitar.</li>}
             <li>Pode publicar de novo quantas vezes precisar: vale sempre a última publicação.</li>
           </ul>
+          {outOfLoad.length > 0 && (
+            <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold"><AlertTriangle size={15} />{outOfLoad.length} PN(s) fora da carga máquina</div>
+              <ul className="mb-2 list-disc pl-5 text-xs">{outOfLoad.map((x) => <li key={x.key}>Máq. {x.machine}: {x.pn} (cadastrado em {(fitOf(x) as Extract<Fit, { kind: 'outra' }>).others.join(', ')})</li>)}</ul>
+              <label className="flex items-center gap-2 text-xs font-medium"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={loadOk} onChange={(e) => setLoadOk(e.target.checked)} />Conferi: essas máquinas estão certas</label>
+            </div>
+          )}
         </Modal>
       )}
     </div>
@@ -256,8 +299,11 @@ function StartCard({ icon, title, text, onClick, disabled, busy, recommended }: 
   );
 }
 
-function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, onChange, onRemove, onDuplicate }: {
+type Fit = { kind: 'outra'; others: string[] } | { kind: 'novo' };
+
+function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRelease, busy, onChange, onRemove, onDuplicate }: {
   rows: Row[]; machines: string[]; machineOrder: Map<string, number>; pnsOf: (m: string) => string[]; needOf: (r: Row) => SetupNeed | undefined;
+  fitOf: (r: Row) => Fit | null; onRelease: (r: Row) => void; busy: string | null;
   onChange: (key: string, p: Partial<Item>) => void; onRemove: (key: string) => void; onDuplicate: (r: Row) => void;
 }) {
   const num = (v: string) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0; };
@@ -275,6 +321,7 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, onChange, o
         <tbody>
           {rows.map((r, i) => {
             const need = needOf(r);
+            const fit = fitOf(r);
             const ph = piecesPerHour(r.cycleSeconds, r.cavities);
             const known = machineOrder.has(mk(r.machine));
             const newMachine = i === 0 || mk(rows[i - 1].machine) !== mk(r.machine);
@@ -288,6 +335,16 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, onChange, o
                   <datalist id={`pns-${r.key}`}>{pnsOf(r.machine).map((p) => <option key={p} value={p} />)}</datalist>
                   <Input list={`pns-${r.key}`} value={r.pn} onChange={(e) => onChange(r.key, { pn: e.target.value.trim() })} className="h-9 !px-1.5 !py-1 text-[13px] !w-[8.6rem] font-mono" aria-label="Part number" />
                   {need && <div className="mt-1 inline-flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-800 ring-1 ring-violet-200"><Wrench size={10} />setup no {need.shift}º turno · sai {need.fromPn}</div>}
+                  {fit && (
+                    <div className={cx('mt-1 flex max-w-[11rem] flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1', fit.kind === 'outra' ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-gray-50 text-gray-600 ring-gray-200')}>
+                      {fit.kind === 'outra' ? <><AlertTriangle size={10} />roda em {fit.others.join(', ')}</> : 'PN sem carga máquina'}
+                      {(fit.kind === 'outra' || r.cycleSeconds) && (
+                        <button type="button" disabled={busy === `carga-${r.key}`} onClick={() => onRelease(r)} className="font-semibold underline decoration-dotted hover:no-underline disabled:opacity-50">
+                          {fit.kind === 'outra' ? 'liberar aqui' : 'cadastrar'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </td>
                 <td className="px-2 py-1.5">
                   <div className="flex justify-center gap-1">

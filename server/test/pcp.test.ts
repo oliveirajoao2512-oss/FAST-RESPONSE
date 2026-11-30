@@ -129,6 +129,16 @@ describe('planejamento diário e setup', () => {
     expect(await estimateSetupMin('3')).toBe(180);
   });
 
+  it('carga máquina: libera um PN em outra máquina com o ciclo do PN', async () => {
+    await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('20', '10001077701', 50, 2, 'manual')`);
+    const r = await admin.post('/api/pcp/carga-maquina', { machine: '3', pn: '10001077701' });
+    expect(r.body).toMatchObject({ added: true, machine: '3', cycleSeconds: 50, cavities: 2 });
+    expect((await admin.post('/api/pcp/carga-maquina', { machine: '3', pn: '10001077701' })).body.added).toBe(false);
+    expect((await admin.post('/api/pcp/carga-maquina', { machine: '3', pn: '10009999999' })).status).toBe(400);
+    expect((await admin.post('/api/pcp/carga-maquina', { machine: '3', pn: '10009999999', cycleSeconds: 40 })).body).toMatchObject({ added: true, cavities: 1 });
+    expect((await lider.post('/api/pcp/carga-maquina', { machine: '3', pn: '10001077701' })).status).toBe(403);
+  });
+
   it('perfil Setup: usa o quadro de Setup e abre OS/OA, sem o resto do sistema', async () => {
     const u = await createUser('Setupista Teste', 'setupista', null);
     const st = await new Client(ctx.app).login(u.email);
