@@ -25,6 +25,8 @@ export interface Options {
 interface Stop { source: StopSource; sourceLabel: string; ref: string; label: string; start: string; end: string; minutes: number; overlapMinutes: number }
 interface Entry {
   id: string; machine: string; pn: string; shift: string | null; start: string; end: string; leader: string; note: string | null;
+  /** co-product of this main PN in the same shots: its machine time is counted by the main PN */
+  coOf?: string | null;
   cycleSeconds: number | null; cavities: number | null; standardFrom: 'maquina' | 'outra_maquina' | 'atual' | null; standardMachine: string | null;
   reason: string | null; reasonBy: string | null; reasonAt: string | null; message: string | null; canEdit: boolean;
   gapKind: GapKind | null; scrapPieces: number | null; otherStopMinutes: number | null; otherStopReason: string | null;
@@ -338,7 +340,7 @@ function EntryCard({ e, options, compact }: { e: Entry; options: Options; compac
     <li className={cx('rounded-xl border bg-white', e.status === 'divergencia' && !e.reason ? 'border-red-300' : 'border-gray-200')}>
       <button className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left" onClick={() => setOpen((v) => !v)}>
         <span className="text-base font-bold text-gray-900">Máq. {e.machine}</span>
-        <span className="text-sm text-gray-700">PN {e.pn}</span>
+        <span className="text-sm text-gray-700">PN {e.pn}{e.coOf && <span className="ml-1.5 rounded bg-sky-100 px-1.5 text-xs font-semibold text-sky-800" title="O tempo da máquina conta pelo PN principal">co-produto de {e.coOf}</span>}</span>
         <span className="flex items-center gap-1 text-sm text-gray-500"><Clock className="h-3.5 w-3.5" />{hm(e.start)}–{hm(e.end)}{e.shift ? ` · ${e.shift}` : ''}</span>
         <span className="text-sm text-gray-500">{e.leader}</span>
         <span className="ml-auto flex items-center gap-3">
@@ -602,6 +604,9 @@ interface RoundRow {
   running?: { source: StopSource; ref: string; label: string; start: number; end: number }[];
   /** meal told in an earlier hour of the machine that reaches into this one */
   meal?: { start: string; end: string } | null;
+  /** co-produtos: the main PN this one comes out with, or the co-products that come out with this one */
+  coOf?: string | null;
+  coProducts?: string[];
 }
 interface Round {
   start: string; end: string; shift: { name: string; index: number; date: string } | null;
@@ -783,10 +788,16 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
   const [err, setErr] = useState<string | null>(null);
   const e = r.entry;
   const press = (k: string) => setQty((cur) => (k === '⌫' ? cur.slice(0, -1) : k === 'C' ? '' : (cur + k).replace(/^0+(?=\d)/, '').slice(0, 6)));
+  // co-products of this PN still to report in the hour: same shots, so they go with the same quantity (João, 01/12/2026)
+  const coRows = round.rows.filter((o) => o !== r && o.machine === r.machine && !o.entry && (r.coProducts ?? []).includes(o.pn));
+  const [withCo, setWithCo] = useState(true);
   const save = useMutation({
-    mutationFn: () => post<{ saved: number; errors: { erro: string }[] }>('/api/producao/rodada', {
-      start: round.start, end: round.end, items: [{ machine: r.machine, pn: r.pn, quantity: Number(qty), breakMinutes: brk, ...(mealIso ? { breakStart: mealIso.start.toISOString(), breakEnd: mealIso.end.toISOString() } : {}), ...(stopMinN > 0 ? { otherStopMinutes: stopMinN, otherStopReason: stop!.reason } : {}) }],
-    }),
+    mutationFn: () => {
+      const common = { quantity: Number(qty), breakMinutes: brk, ...(mealIso ? { breakStart: mealIso.start.toISOString(), breakEnd: mealIso.end.toISOString() } : {}), ...(stopMinN > 0 ? { otherStopMinutes: stopMinN, otherStopReason: stop!.reason } : {}) };
+      return post<{ saved: number; errors: { erro: string }[] }>('/api/producao/rodada', {
+        start: round.start, end: round.end, items: [r, ...(withCo ? coRows : [])].map((x) => ({ machine: x.machine, pn: x.pn, ...common })),
+      });
+    },
     onSuccess: async (x) => { setErr(x.errors[0]?.erro ?? null); onSaved(); await qc.invalidateQueries({ queryKey: ['producao'] }); },
   });
   const meta = r.perHour != null ? Math.floor((r.perHour * (60 - brk)) / 60) : null;
@@ -808,6 +819,7 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
           <div className="mt-1 flex flex-wrap gap-2 text-sm text-gray-500">
             {meta != null ? <span>meta da hora <b className="text-gray-800">{n0(meta)} pç</b></span> : <span className="text-amber-700">sem ciclo padrão</span>}
             {r.source === 'setup' && <span className="rounded bg-violet-100 px-1.5 text-xs font-semibold leading-5 text-violet-800">PN do último setup</span>}
+            {r.coOf && <span className="rounded bg-sky-100 px-1.5 text-xs font-semibold leading-5 text-sky-800">co-produto de {r.coOf}</span>}
             {r.setup && r.setup.status !== 'Finalizado' && <span className="rounded bg-violet-100 px-1.5 text-xs font-semibold leading-5 text-violet-800">em setup desde {hm(r.setup.startedAt)}</span>}
           </div>
         </div>
@@ -827,6 +839,13 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
                 className="w-40 min-w-0 bg-transparent text-right text-5xl font-bold tabular text-gray-900 outline-none placeholder:text-gray-300" />
             </label>
             {qty !== '' && <LivePreview r={r} round={round} qty={qty} brk={brk} other={stopMinN > 0 ? { minutes: stopMinN, reason: stop!.reason, ref: 'novo' } : null} />}
+            {coRows.length > 0 && (
+              <label className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-base text-sky-900">
+                <input type="checkbox" checked={withCo} onChange={(x) => setWithCo(x.target.checked)} className="mt-1 h-5 w-5" />
+                <span>Salvar também o{coRows.length > 1 ? 's' : ''} co-produto{coRows.length > 1 ? 's' : ''} <b>{coRows.map((o) => o.pn).join(', ')}</b> com a mesma quantidade
+                  <span className="block text-sm text-sky-700">saem na mesma batida; se algum teve quantidade diferente, desmarque e aponte separado</span></span>
+              </label>
+            )}
             <div>
               <div className="mb-1.5 text-sm font-medium text-gray-700">Parou para refeição nesta hora?</div>
               <div className="grid grid-cols-2 gap-2">

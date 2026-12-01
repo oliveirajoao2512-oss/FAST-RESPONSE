@@ -12,6 +12,7 @@ import { requireUser } from '../auth.js';
 import type { SessionUser } from '../context.js';
 import { one, pool, q, type Db } from '../db.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
+import { coproductMap, markCoproducts, parseCoproducts } from '../services/coproducts.js';
 import { parsePlanCycles, planMachineKey } from '../services/productionPlanImport.js';
 import { setupInterval, setupSnapshot } from '../services/setups.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
@@ -160,7 +161,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
         stops: c.stops.map((s) => ({ ...s, sourceLabel: STOP_SOURCE_LABEL[s.source], start: new Date(s.start).toISOString(), end: new Date(s.end).toISOString() })),
       };
     });
-  return { entries, setup };
+  return { entries: markCoproducts(entries, await coproductMap()), setup };
 }
 
 /** the single .xlsx/.xlsm file of a multipart request */
@@ -312,10 +313,20 @@ export async function productionRoutes(app: FastifyInstance) {
     await q(`UPDATE production_entries SET gap_reason = $2, gap_reason_by = $3, gap_reason_at = now(), gap_kind = $4, scrap_pieces = $5,
                other_stop_minutes = $6, other_stop_reason = $7 WHERE id = $1`,
       [id, reason, u.id, scrap ? 'refugo' : b.kind === 'ritmo' ? 'ritmo' : null, scrap, stopMin || null, stopMin ? b.stopReason : null]);
+    // co-produtos saved in the same hour with this main PN and still without a reason take the same answer (same shots);
+    // each one can still be corrected on its own in the Conferência
+    const copied = await q<{ id: string }>(
+      `UPDATE production_entries c SET gap_reason = $2, gap_reason_by = $3, gap_reason_at = now(), gap_kind = $4, scrap_pieces = $5,
+              other_stop_minutes = $6, other_stop_reason = $7
+         FROM production_entries m JOIN coproducts k ON upper(k.main_pn) = upper(m.pn)
+        WHERE m.id = $1 AND c.id <> m.id AND c.gap_reason IS NULL AND upper(c.pn) = upper(k.co_pn)
+          AND upper(replace(c.machine, ' ', '')) = upper(replace(m.machine, ' ', '')) AND c.period_start = m.period_start AND c.period_end = m.period_end
+        RETURNING c.id`,
+      [id, reason, u.id, scrap ? 'refugo' : b.kind === 'ritmo' ? 'ritmo' : null, scrap, stopMin || null, stopMin ? b.stopReason : null]);
     await audit(pool, { actorId: u.id, action: 'producao.motivo', entityType: 'production_entry', entityId: id,
       data: { antes: { motivo: old.gap_reason, tipo: old.gap_kind, refugo: old.scrap_pieces, parada: old.other_stop_minutes, motivoParada: old.other_stop_reason },
-        motivo: reason, refugo: scrap, parada: stopMin || null, motivoParada: stopMin ? b.stopReason : null } });
-    return { ok: true };
+        motivo: reason, refugo: scrap, parada: stopMin || null, motivoParada: stopMin ? b.stopReason : null, coprodutos: copied.map((c) => c.id) } });
+    return { ok: true, coproducts: copied.length };
   });
 
   app.get('/api/producao/conferencia', async (req) => {
@@ -338,8 +349,9 @@ export async function productionRoutes(app: FastifyInstance) {
     const { entries: all, setup } = await evaluateEntries(rows, u.id, manager);
     const entries = all.filter((e) => !f.status || e.status === f.status);
 
+    // a co-product shares the machine time of its main PN: its minutes are not added a second time
     const sum = (k: 'expected' | 'quantity' | 'lossMin' | 'stopMin' | 'justifiedMin' | 'unjustifiedMin' | 'unjustifiedPieces') =>
-      Math.round(entries.reduce((n, e) => n + ((e[k] as number | null) ?? 0), 0) * 10) / 10;
+      Math.round(entries.reduce((n, e) => n + (e.coOf && k.endsWith('Min') ? 0 : ((e[k] as number | null) ?? 0)), 0) * 10) / 10;
     return {
       from: from.toISODate(), to: to.toISODate(), setup,
       totals: {
@@ -392,11 +404,13 @@ export async function productionRoutes(app: FastifyInstance) {
     let noStandard = 0;
     for (const e of entries) {
       if (!e.oee) { noStandard++; continue; }
+      add(groups.pn, e.pn, e.oee);
+      // a co-product runs in the same shots as its main PN: the machine time is counted once, by the main PN
+      if (e.coOf) continue;
       addOee(total, e.oee);
       add(groups.machine, e.machine, e.oee);
       add(groups.shift, e.shift ?? 'Fora do turno', e.oee);
       add(groups.bucket, bucketOf(e.start), e.oee);
-      add(groups.pn, e.pn, e.oee);
       if (e.otherStopMinutes) { const s = e.stops.find((x) => x.source === 'outro'); otherBy.set(e.otherStopReason ?? 'Sem motivo', (otherBy.get(e.otherStopReason ?? 'Sem motivo') ?? 0) + (s?.minutes ?? 0)); }
       if (e.status === 'divergencia' && !e.reason && !e.gapKind && e.unjustifiedPieces) scrapBy.set('Sem defeito informado', (scrapBy.get('Sem defeito informado') ?? 0) + e.unjustifiedPieces);
       if (e.gapKind === 'refugo' && e.scrapPieces) scrapBy.set(e.reason ?? 'Sem motivo', (scrapBy.get(e.reason ?? 'Sem motivo') ?? 0) + e.scrapPieces);
@@ -461,6 +475,55 @@ export async function productionRoutes(app: FastifyInstance) {
     if (!old) throw badRequest('Esse PN já não está nessa máquina.');
     await audit(pool, { actorId: u.id, action: 'producao.padrao_removido', entityType: 'production_standard', entityId: `${old.machine}|${old.pn}`, data: { antes: old } });
     return { ok: true };
+  });
+
+  /* ---------------------------------------------------------------- co-produtos (molde família) */
+  const coGuard = async (req: FastifyRequest) => {
+    const u = requireUser(req);
+    const slug = await guard(u);
+    if (!canEditStandards(u, slug)) throw forbidden('Os co-produtos são editados pelo gestor de Produção, plant manager ou administrador.');
+    return u;
+  };
+  app.get('/api/producao/coprodutos', async (req) => {
+    await guard(requireUser(req));
+    return { items: await q(`SELECT main_pn AS "main", co_pn AS "co" FROM coproducts ORDER BY main_pn, co_pn`) };
+  });
+  app.post('/api/producao/coprodutos', async (req) => {
+    const u = await coGuard(req);
+    const b = parse(z.object({ main: z.string().trim().min(2).max(60), co: z.string().trim().min(2).max(60) }), req.body);
+    const main = normalizePn(b.main)!, co = normalizePn(b.co)!;
+    if (main === co) throw badRequest('O co-produto precisa ser um PN diferente do principal.');
+    const r = await q(`INSERT INTO coproducts (main_pn, co_pn, created_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING main_pn`, [main, co, u.id]);
+    if (r.length) await audit(pool, { actorId: u.id, action: 'producao.coproduto', entityType: 'coproduct', entityId: `${main}|${co}`, data: { main, co } });
+    return { added: r.length };
+  });
+  app.delete('/api/producao/coprodutos', async (req) => {
+    const u = await coGuard(req);
+    const b = parse(z.object({ main: z.string().trim().min(1).max(60), co: z.string().trim().min(1).max(60) }), req.query);
+    const old = await one(`DELETE FROM coproducts WHERE main_pn = $1 AND co_pn = $2 RETURNING main_pn`, [normalizePn(b.main), normalizePn(b.co)]);
+    if (!old) throw badRequest('Esse par de co-produtos já não está cadastrado.');
+    await audit(pool, { actorId: u.id, action: 'producao.coproduto_removido', entityType: 'coproduct', entityId: `${b.main}|${b.co}`, data: { main: b.main, co: b.co } });
+    return { ok: true };
+  });
+  /** the company list (COD_PRINCIPAL, COD_SECUNDARIO): commit=0 only counts; pairs are only added, never removed */
+  app.post('/api/producao/coprodutos/importar', async (req) => {
+    const u = await coGuard(req);
+    const { commit } = parse(z.object({ commit: z.enum(['0', '1']).default('0') }), req.query);
+    const { buf } = await readUpload(req);
+    let pairs;
+    try { pairs = parseCoproducts(readXlsx(buf)); } catch (e) {
+      if (e instanceof XlsxError) throw badRequest(e.message);
+      throw e;
+    }
+    if (!pairs.length) throw badRequest('Nenhuma linha com as colunas COD_PRINCIPAL e COD_SECUNDARIO foi encontrada.');
+    const have = new Set((await q<{ k: string }>(`SELECT main_pn || '|' || co_pn AS k FROM coproducts`)).map((r) => r.k));
+    const fresh = pairs.filter((p) => !have.has(`${p.main}|${p.co}`));
+    if (commit === '1' && fresh.length) {
+      await q(`INSERT INTO coproducts (main_pn, co_pn, created_by) SELECT m, c, $3 FROM unnest($1::text[], $2::text[]) AS t(m, c) ON CONFLICT DO NOTHING`,
+        [fresh.map((p) => p.main), fresh.map((p) => p.co), u.id]);
+      await audit(pool, { actorId: u.id, action: 'producao.coprodutos_importados', entityType: 'coproduct', data: { novos: fresh.length, na_planilha: pairs.length } });
+    }
+    return { found: pairs.length, added: fresh.length, same: pairs.length - fresh.length };
   });
 
   /**

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Factory } from 'lucide-react';
 import { ErrorBox, Spinner } from '../components/ui';
 import { get } from '../lib/api';
+import { CoproductsSection } from '../components/Coproducts';
 import { StandardsSection, type Options } from './Production';
 
 /**
@@ -20,6 +21,7 @@ export function PcpLoadPage() {
         <p className="text-sm text-gray-600">Em quais máquinas cada PN pode rodar, com ciclo e cavidades. O Planejamento diário avisa quando um PN é colocado fora daqui, e as metas da produção usam estes ciclos. Clique numa linha para editar; importe a planilha do PCP para trazer de uma vez o que ela tem.</p>
       </div>
       <StandardsSection o={r.data} title="PN × máquina" alwaysOpen />
+      <CoproductsSection canEdit={r.data.canEditStandards} />
     </div>
   );
 }

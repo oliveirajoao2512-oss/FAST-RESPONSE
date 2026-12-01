@@ -14,6 +14,7 @@ import { parseDailyPlan, parsePlanCycles, planDateFromName, planMachineKey } fro
 import { setupSnapshot, type SetupRow } from '../services/setups.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
+import { coproductMap } from '../services/coproducts.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, validMachine } from './production.js';
 import { placeLists } from './workOrders.js';
@@ -195,8 +196,13 @@ export async function productionRoundRoutes(app: FastifyInstance) {
       `SELECT DISTINCT ON (upper(replace(machine, ' ', ''))) machine, break_start, break_end FROM production_entries
         WHERE break_start IS NOT NULL AND upper(replace(machine, ' ', '')) = ANY($1) AND break_start < $3 AND break_end > $2
         ORDER BY upper(replace(machine, ' ', '')), created_at DESC`, [machines.map(machineKey), r.start.toJSDate(), r.end.toJSDate()]) : [];
+    // co-produtos: the main PN of the machine brings its co-products (same shots), so the leader can save them together
+    const co = await coproductMap();
+    const coOf = (row: { machine: string; pn: string }) => r.rows.find((o) => machineKey(o.machine) === machineKey(row.machine) && co.get(row.pn.toUpperCase())?.has(o.pn.toUpperCase()))?.pn ?? null;
     const rows = r.rows.map((row) => ({
       ...row, entry: byKey.get(key(row.machine, row.pn)) ?? null,
+      coOf: coOf(row),
+      coProducts: r.rows.filter((o) => o !== row && machineKey(o.machine) === machineKey(row.machine) && co.get(o.pn.toUpperCase())?.has(row.pn.toUpperCase())).map((o) => o.pn),
       meal: (() => { const m = meals.find((x) => machineKey(x.machine) === machineKey(row.machine)); return m ? { start: m.break_start.toISOString(), end: m.break_end.toISOString() } : null; })(),
       stops: byMachine.get(machineKey(row.machine)) ?? [],
       running: running.filter((o) => machineKey(o.asset_ref) === machineKey(row.machine)).map((o) => ({

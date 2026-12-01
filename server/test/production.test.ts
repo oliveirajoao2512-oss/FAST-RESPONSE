@@ -279,4 +279,56 @@ describe('apontamento e conferência (API)', () => {
     // a second run changes nothing
     expect((await send(0)).body).toMatchObject({ added: 0, updated: 0, same: 4 });
   });
+
+  it('co-produtos: importa a lista, só gestor edita e o tempo da máquina conta uma vez no OEE', async () => {
+    const c = (v: string | number | null) => ({ v });
+    const buf = writeXlsx([{ name: 'Lista Co-Produtos', rows: [
+      ['COD_PRINCIPAL', 'COD_SECUNDARIO', 'QUANTIDADE'].map(c),
+      [c('CO-MAIN'), c('CO-SEC'), c(-1)],
+      [c(10009990301), c(10009990302), c(-1)],
+      [c('CO-MAIN'), c('CO-SEC'), c(-1)],
+    ] }]);
+    const send = async (cl: Client, commit: 0 | 1) => {
+      const boundary = '----frco' + Date.now();
+      const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="co.xlsx"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+        buf, Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      const r = await ctx.app.inject({ method: 'POST', url: `/api/producao/coprodutos/importar?commit=${commit}`, payload: body,
+        headers: { cookie: cl.cookie, 'x-requested-with': 'fast-response', 'content-type': `multipart/form-data; boundary=${boundary}` } });
+      return { status: r.statusCode, body: r.json() };
+    };
+    expect((await send(lider, 1)).status).toBe(403);
+    expect((await send(gestorProd, 0)).body).toEqual({ found: 2, added: 2, same: 0 });
+    expect((await q('SELECT 1 FROM coproducts'))).toHaveLength(0);
+    expect((await send(gestorProd, 1)).body).toEqual({ found: 2, added: 2, same: 0 });
+    expect((await send(gestorProd, 1)).body).toEqual({ found: 2, added: 0, same: 2 });
+    expect((await lider.get('/api/producao/coprodutos')).body.items).toEqual([{ main: '10009990301', co: '10009990302' }, { main: 'CO-MAIN', co: 'CO-SEC' }]);
+    expect((await lider.post('/api/producao/coprodutos', { main: 'X1', co: 'X2' })).status).toBe(403);
+    expect((await gestorProd.post('/api/producao/coprodutos', { main: 'x1', co: 'X1' })).status).toBe(400);
+
+    for (const pn of ['CO-MAIN', 'CO-SEC']) await gestorProd.put('/api/producao/padroes', { machine: '14', pn, cycleSeconds: 60, cavities: 1 });
+    const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const url = `/api/producao/oee?machine=14&from=${day(base - 30 * H)}&to=${day(Date.now() + 30 * H)}`;
+    const planned = async () => (await admin.get(url)).body.byMachine.find((m: any) => m.key === '14')?.plannedMin ?? 0;
+    const p0 = await planned();
+    const t0 = base - 3 * H;
+    expect((await report(lider, '14', 'CO-MAIN', t0, t0 + H, 60)).status).toBe(201);
+    expect((await report(lider, '14', 'CO-SEC', t0, t0 + H, 60)).status).toBe(201);
+    expect(await planned()).toBe(p0 + 60);
+    const o = (await admin.get(url)).body;
+    expect(o.byPn.some((x: any) => x.key === 'CO-SEC')).toBe(true);
+    const conf = (await admin.get(`/api/producao/conferencia?machine=14&from=${day(t0 - 30 * H)}&to=${day(Date.now() + 30 * H)}`)).body;
+    expect(conf.entries.find((e: any) => e.pn === 'CO-SEC').coOf).toBe('CO-MAIN');
+    const mainE = conf.entries.find((e: any) => e.pn === 'CO-MAIN');
+    expect(mainE.coOf).toBeNull();
+    // the reason of the main PN goes to its co-product of the same hour
+    expect((await lider.post(`/api/producao/apontamentos/${mainE.id}/motivo`, { reason: 'Falta de operador', kind: 'ritmo' })).body).toMatchObject({ coproducts: 1 });
+    expect((await q<any>(`SELECT gap_reason FROM production_entries WHERE pn = 'CO-SEC'`))[0].gap_reason).toBe('Falta de operador');
+
+    // removing the pair, each PN counts its own time again
+    expect((await gestorProd.req('DELETE', '/api/producao/coprodutos?main=CO-MAIN&co=CO-SEC')).status).toBe(200);
+    expect((await gestorProd.req('DELETE', '/api/producao/coprodutos?main=CO-MAIN&co=CO-SEC')).status).toBe(400);
+    expect(await planned()).toBe(p0 + 120);
+  });
 });

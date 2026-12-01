@@ -324,8 +324,10 @@ describe('onde foi o problema na máquina', () => {
   it('histórico importado (só com a data) não entra na tabela por turno nem no mapa de horários', async () => {
     const before = (await gerenteMan.get('/api/os/report')).body;
     const u = await one<{ id: string }>(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
+    // two days ago, but never before the start of the month (the report's default period): the test failed on the 1st
+    const inThisMonth = new Date(Math.max(Date.now() - 2 * 86400_000, new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12).getTime()));
     await one(`INSERT INTO work_orders (domain, number, code, opened_by, area_id, asset_ref, location_type, component, kind, machine_stopped, description, status, opened_at, first_accepted_at, finished_at, imported, legacy_number)
-      VALUES ('manutencao', nextval('work_order_number_seq'), 'OS-H-0001', $1, $2, 'D464', NULL, 'dispositivo', 'mecanica', false, 'importada', 'finalizada', now() - interval '2 days', now() - interval '2 days', now() - interval '2 days' + interval '20 minutes', true, '209682')`, [u!.id, prod]);
+      VALUES ('manutencao', nextval('work_order_number_seq'), 'OS-H-0001', $1, $2, 'D464', NULL, 'dispositivo', 'mecanica', false, 'importada', 'finalizada', $3, $3, $3::timestamptz + interval '20 minutes', true, '209682')`, [u!.id, prod, inThisMonth]);
     const after = (await gerenteMan.get('/api/os/report')).body;
     expect(after.totals.opened).toBe(before.totals.opened + 1);
     const sum = (r: any) => r.byShift.reduce((a: number, t: any) => a + t.n, 0);
