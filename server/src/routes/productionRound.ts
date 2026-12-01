@@ -282,7 +282,13 @@ export async function productionRoundRoutes(app: FastifyInstance) {
         }
         if (otherMin + breakMin > (b.end.getTime() - b.start.getTime()) / 60_000) throw badRequest('Parada e refeição passam do tempo da hora.');
         await checkPeriod(machine, pn, b.start, b.end, null);
-        const std = await findStandard(machine, pn);
+        let std = await findStandard(machine, pn);
+        // no line in the carga máquina: the cycle the PCP typed in the plan is the meta the tablet showed (01/12/2026)
+        if (!std) {
+          const rp = await roundPlan(DateTime.fromJSDate(b.end, { zone: timezone }), timezone, shifts);
+          const pr = rp.rows.find((r) => machineKey(r.machine) === machineKey(machine) && r.pn === pn && r.cycleSeconds);
+          if (pr) std = { cycleSeconds: pr.cycleSeconds!, cavities: pr.cavities ?? 1, sameMachine: true, machine };
+        }
         const row = await one<{ id: string }>(
           `INSERT INTO production_entries (machine, pn, shift, period_start, period_end, quantity, cycle_seconds, cavities, standard_machine, note, leader_id, break_minutes, break_start, break_end, other_stop_minutes, other_stop_reason)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
