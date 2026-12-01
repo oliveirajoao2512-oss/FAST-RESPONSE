@@ -740,7 +740,7 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
         <div className="flex items-center gap-3">
           <Button onClick={() => go(-1)} aria-label="Hora anterior" className="!px-3 !py-3"><ChevronLeft className="h-6 w-6" /></Button>
           <div className="min-w-0 flex-1 text-center">
-            <div className="text-2xl font-bold tabular text-gray-900">{hm(d.start)}–{hm(d.end)}</div>
+            <HourPicker end={d.end} onPick={(iso) => { setCur(null); setEnd(iso); }} />
             <div className="text-sm text-gray-500">{d.shift ? d.shift.name : 'fora do turno'}{d.isLatest ? ' · última hora fechada' : ''}</div>
           </div>
           <Button onClick={() => go(1)} disabled={d.isLatest} aria-label="Próxima hora" className="!px-3 !py-3"><ChevronRight className="h-6 w-6" /></Button>
@@ -768,7 +768,7 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
         <>
           {done === rows.length
             ? <p className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 py-3 text-lg font-bold text-emerald-700"><CheckCircle2 className="h-6 w-6" />Hora completa · {counts('meta')} na meta · {counts('justificada')} justificadas · {counts('divergencia')} não justificadas</p>
-            : <p className="text-center text-sm text-gray-600">Toque na máquina para lançar a hora.</p>}
+            : <p className="text-center text-sm text-gray-600">Escolha o horário no topo e toque na máquina para lançar.</p>}
           <MachineGrid rows={rows} onPick={open} />
         </>
       ) : (
@@ -780,6 +780,25 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * João, 01/12/2026: the leader picks which hour to report (for now any closed hour of the last 24 h), on top of the
+ * machine grid. The arrows still move one hour at a time.
+ */
+function HourPicker({ end, onPick }: { end: string; onPick: (iso: string) => void }) {
+  const latest = DateTime.now().setZone(zone()).startOf('hour');
+  const opts = Array.from({ length: 24 }, (_, i) => latest.minus({ hours: i }));
+  const cur = DateTime.fromISO(end, { zone: zone() });
+  const has = opts.some((o) => +o === +cur);
+  const label = (e: DateTime) => `${e.minus({ hours: 1 }).toFormat('HH:mm')}–${e.toFormat('HH:mm')}${e.hasSame(latest, 'day') ? '' : ` (${e.minus({ hours: 1 }).toFormat('dd/MM')})`}`;
+  return (
+    <select aria-label="Horário a lançar" value={cur.toISO() ?? ''} onChange={(x) => onPick(x.target.value)}
+      className="w-full rounded-lg border-0 bg-transparent text-center text-2xl font-bold tabular text-gray-900 focus:ring-2 focus:ring-brand-500">
+      {!has && <option value={cur.toISO() ?? ''}>{label(cur)}</option>}
+      {opts.map((o) => <option key={+o} value={o.toISO() ?? ''}>{label(o)}</option>)}
+    </select>
   );
 }
 
