@@ -6,7 +6,7 @@ import { areaLeaders, managers, notify } from '../notify.js';
 import { publish, type RealtimeEvent } from '../realtime.js';
 import { getConfig } from '../settings.js';
 import { deliverPush } from '../push.js';
-import { runOrderAlerts } from './orderAlerts.js';
+import { runOrderAlerts, runStoppedLadder } from './orderAlerts.js';
 import { runProductionRoundNotice } from '../routes/productionRound.js';
 import { fmt } from './issues.js';
 
@@ -122,6 +122,7 @@ export function startJobs(log: { error: (o: unknown, m: string) => void }) {
   const jobs: [string, () => Promise<unknown>][] = [
     ['prazos das pendências', () => runDeadlineJobs()],
     ['cobranças de OS/OA', () => runOrderAlerts()],
+    ['escada de máquina parada', () => runStoppedLadder()],
     ['aviso da rodada da hora', () => runProductionRoundNotice()],
     ['envio de notificações no celular', () => deliverPush()],
     ['envio de e-mails', () => deliverEmails()],

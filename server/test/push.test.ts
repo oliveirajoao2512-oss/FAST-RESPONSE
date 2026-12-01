@@ -16,7 +16,7 @@ vi.mock('web-push', () => ({
 
 const { q } = await import('../src/db.js');
 const { deliverPush } = await import('../src/push.js');
-const { runOrderAlerts, waitText } = await import('../src/services/orderAlerts.js');
+const { runOrderAlerts, runStoppedLadder, waitText } = await import('../src/services/orderAlerts.js');
 const { resetMaintenanceAreaCache } = await import('../src/routes/workOrders.js');
 const { areaId, Client, createUser, setup } = await import('./helpers.js');
 
@@ -193,5 +193,55 @@ describe('cobrança por tempo das ordens sem aceite', () => {
     await open(true, { description: 'Sem cobrança' });
     expect(await runOrderAlerts(at(500))).toMatchObject({ reminded: 0, escalated: 0 });
     await admin.put('/api/admin/settings', { config: cfg });
+  });
+});
+
+describe('escada de máquina parada (45 min, 1 h, 2 h)', () => {
+  it('avisa cada nível uma vez, somando as pessoas dos níveis anteriores, mesmo com a ordem em atendimento', async () => {
+    const cfg = (await admin.get('/api/admin/settings')).body.config;
+    const ladder = [{ minutes: 45, userIds: [liderId] }, { minutes: 60, userIds: [pmId] }, { minutes: 120, userIds: [joaoId] }];
+    // times must grow and people must be valid
+    expect((await admin.put('/api/admin/settings', { config: { ...cfg, orders: { ...cfg.orders, stoppedLadder: [ladder[1], ladder[0]] } } })).status).toBe(400);
+    expect((await admin.put('/api/admin/settings', { config: { ...cfg, orders: { ...cfg.orders, stoppedLadder: [{ minutes: 45, userIds: ['x'] }] } } })).status).toBe(400);
+    expect((await admin.put('/api/admin/settings', { config: { ...cfg, orders: { ...cfg.orders, stoppedLadder: ladder } } })).status).toBe(200);
+
+    await q(`UPDATE work_orders SET status = 'finalizada', finished_at = now() WHERE status <> 'finalizada'`);
+    const stopped = (await open(true, { description: 'Bico entupido' })).body.id;
+    const running = (await open(false, { description: 'Barulho' })).body.id;
+    expect((await joao.post(`/api/os/${stopped}/aceitar`)).status).toBe(200);
+    const ladderNotes = async (u: string) => (await notes(u, 'escalonamento')).filter((n) => [stopped, running].includes(n.work_order_id));
+
+    expect((await runStoppedLadder(at(44))).warned).toBe(0);
+    expect((await runStoppedLadder(at(46))).warned).toBe(1);
+    expect(await ladderNotes(liderId)).toHaveLength(1);
+    expect((await ladderNotes(liderId))[0].title).toMatch(/Máquina 17A PARADA há 46 min/);
+    expect((await ladderNotes(liderId))[0].body).toMatch(/OS em atendimento/);
+    expect(await ladderNotes(pmId)).toHaveLength(0);
+    expect((await runStoppedLadder(at(50))).warned).toBe(0);
+
+    await runStoppedLadder(at(61));
+    expect(await ladderNotes(liderId)).toHaveLength(2);
+    expect(await ladderNotes(pmId)).toHaveLength(1);
+    expect(await ladderNotes(joaoId)).toHaveLength(0);
+
+    await runStoppedLadder(at(121));
+    expect(await ladderNotes(liderId)).toHaveLength(3);
+    expect(await ladderNotes(pmId)).toHaveLength(2);
+    expect(await ladderNotes(joaoId)).toHaveLength(1);
+    expect((await runStoppedLadder(at(300))).warned).toBe(0);
+
+    // finished orders stop climbing; an order found already past several levels warns only the highest, once
+    expect((await joao.post(`/api/os/${stopped}/finalizar`, { servico: 'Limpo' })).status).toBe(200);
+    const late = (await open(true, { description: 'Resistência queimada' })).body.id;
+    expect((await runStoppedLadder(at(130))).warned).toBe(1);
+    expect((await notes(liderId, 'escalonamento')).filter((n) => n.work_order_id === late)).toHaveLength(1);
+    expect((await notes(joaoId, 'escalonamento')).filter((n) => n.work_order_id === late)).toHaveLength(1);
+    // orders opened more than 24 h ago are left out
+    await q(`UPDATE work_orders SET status = 'finalizada', finished_at = now() WHERE status <> 'finalizada'`);
+    await open(true, { description: 'Antiga' });
+    expect((await runStoppedLadder(at(25 * 60))).warned).toBe(0);
+
+    await admin.put('/api/admin/settings', { config: cfg });
+    expect((await runStoppedLadder(at(130))).warned).toBe(0);
   });
 });

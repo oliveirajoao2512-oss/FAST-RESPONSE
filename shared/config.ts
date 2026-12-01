@@ -54,6 +54,12 @@ export interface AppConfig {
     runningRemindMinutes: number;
     /** Machine running and still nobody accepted: warn the gestores and the plant managers after N minutes (0 = off). */
     runningManagerMinutes: number;
+    /**
+     * Escalation ladder for an order (OS/OA) whose machine is stopped, counted from the opening while the order is not
+     * finished, accepted or not (João, 01/12/2026: 45 min, 1 h, 2 h). Each level warns its people plus the people of
+     * the levels before it. Empty = off.
+     */
+    stoppedLadder: { minutes: number; userIds: string[] }[];
   };
   /** which notifications also go by e-mail (João, 01/12/2026: e-mail instead of WhatsApp for the escalation) */
   email: { types: string[] };
@@ -118,6 +124,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     stoppedManagerMinutes: 30,
     runningRemindMinutes: 60,
     runningManagerMinutes: 240,
+    stoppedLadder: [],
   },
   email: { types: ['os_cobranca', 'escalonamento', 'seguranca_critica', 'atrasada'] },
   complexity: { moderateMinSteps: 2, complexMinSteps: 5 },

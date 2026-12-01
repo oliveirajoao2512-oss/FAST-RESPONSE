@@ -297,6 +297,9 @@ export function SettingsPage() {
         {n('orders.stoppedManagerMinutes', 'Máquina parada: avisar gestores e Plant Manager após (minutos)')}
         {n('orders.runningRemindMinutes', 'Máquina rodando: cobrar a equipe e os líderes após (minutos)')}
         {n('orders.runningManagerMinutes', 'Máquina rodando: avisar gestores e Plant Manager após (minutos)')}
+        <div className="sm:col-span-2">
+          <StoppedLadderEditor ladder={cfg.orders.stoppedLadder} editable={editable} onChange={(v) => set('orders.stoppedLadder', v)} />
+        </div>
       </Section>
       <Section title="Escalonamento e alertas">
         <div className="space-y-2 sm:col-span-2">
@@ -338,6 +341,72 @@ export function SettingsPage() {
       </Section>
     </div>
   );
+}
+
+type LadderLevel = { minutes: number; userIds: string[] };
+
+/** Escada de máquina parada: levels by time since the opening; each level adds people to the ones before. */
+function StoppedLadderEditor({ ladder, editable, onChange }: { ladder: LadderLevel[]; editable: boolean; onChange: (v: LadderLevel[]) => void }) {
+  const users = useQuery({ queryKey: ['admin-users'], queryFn: () => get<any[]>('/api/admin/users'), enabled: editable });
+  const [pick, setPick] = useState<Record<number, string>>({});
+  const byId = new Map((users.data ?? []).map((u) => [u.id, u]));
+  const active = (users.data ?? []).filter((u) => u.active);
+  const update = (i: number, l: LadderLevel) => onChange(ladder.map((x, j) => (j === i ? l : x)));
+  const addLevel = () => onChange([...ladder, { minutes: (ladder.at(-1)?.minutes ?? 15) + 30, userIds: [] }]);
+  return (
+    <div className="space-y-3 rounded-lg border border-red-200 bg-red-50/40 p-3">
+      <div>
+        <div className="text-sm font-semibold text-gray-800">Escada de máquina parada</div>
+        <p className="text-xs text-gray-600">Máquina parada com OS ou OA ainda não finalizada (aceita ou não): ao passar cada tempo desde a abertura, avisa as pessoas do nível e também as dos níveis anteriores. Vai pelo sininho, celular e e-mail (se ligado). Ordens abertas há mais de 24 h não entram.</p>
+      </div>
+      {ladder.length === 0 && <p className="text-sm text-gray-500">Desligada: nenhum nível.</p>}
+      {ladder.map((l, i) => {
+        const before = new Set(ladder.slice(0, i).flatMap((x) => x.userIds));
+        const options = active.filter((u) => !l.userIds.includes(u.id) && !before.has(u.id));
+        return (
+          <div key={i} className="rounded-md border border-gray-200 bg-white p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">Nível {i + 1}: parada há</span>
+              <div className="w-24"><Input type="number" min={1} value={l.minutes} disabled={!editable} aria-label={`Minutos do nível ${i + 1}`}
+                onChange={(e) => update(i, { ...l, minutes: Number(e.target.value) })} /></div>
+              <span className="text-sm text-gray-600">min ({waitLabel(l.minutes)})</span>
+              {editable && <Button size="sm" kind="ghost" className="ml-auto" onClick={() => onChange(ladder.filter((_, j) => j !== i))}><Trash2 size={14} />Tirar nível</Button>}
+            </div>
+            {i > 0 && before.size > 0 && <p className="mt-1 text-xs text-gray-500">Também avisa de novo: {[...before].map((id) => byId.get(id)?.name ?? 'pessoa removida').join(', ')}</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {l.userIds.map((id) => {
+                const u = byId.get(id);
+                return (
+                  <span key={id} className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs', u && u.active ? 'bg-gray-100 text-gray-800' : 'bg-amber-100 text-amber-800')}>
+                    {u?.name ?? 'Pessoa não encontrada'}{u && !u.email && <span className="text-amber-700" title="Sem e-mail no cadastro: recebe só no sistema e no celular">· sem e-mail</span>}{u && !u.active && ' · inativo'}
+                    {editable && <button type="button" className="ml-1 text-gray-500 hover:text-red-600" aria-label={`Tirar ${u?.name ?? 'pessoa'}`} onClick={() => update(i, { ...l, userIds: l.userIds.filter((x) => x !== id) })}>×</button>}
+                  </span>
+                );
+              })}
+              {l.userIds.length === 0 && <span className="text-xs text-amber-700">Nenhuma pessoa neste nível.</span>}
+            </div>
+            {editable && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="w-full max-w-xs"><Select value={pick[i] ?? ''} aria-label={`Pessoa para o nível ${i + 1}`} onChange={(e) => setPick({ ...pick, [i]: e.target.value })}>
+                  <option value="">Escolha uma pessoa…</option>
+                  {options.map((u) => <option key={u.id} value={u.id}>{u.name} · {ROLE_LABELS[u.role as keyof typeof ROLE_LABELS] ?? u.role}</option>)}
+                </Select></div>
+                <Button size="sm" disabled={!pick[i]} onClick={() => { update(i, { ...l, userIds: [...l.userIds, pick[i]] }); setPick({ ...pick, [i]: '' }); }}><Plus size={14} />Incluir</Button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {editable && ladder.length < 6 && <Button size="sm" onClick={addLevel}><Plus size={14} />Adicionar nível</Button>}
+      {editable && <p className="text-xs text-gray-500">Depois de mexer, clique em Salvar no topo da página.</p>}
+    </div>
+  );
+}
+
+function waitLabel(m: number) {
+  if (!Number.isFinite(m) || m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h} h ${r} min` : `${h} h`;
 }
 
 function EmailTestButton({ disabled }: { disabled: boolean }) {

@@ -1,4 +1,4 @@
-import { placeLabel, WO_DOMAIN, woCategory, type WoDomain } from '../../../shared/maintenance.js';
+import { placeLabel, WO_DOMAIN, WO_STATUS_LABELS, woCategory, type WoDomain, type WoStatus } from '../../../shared/maintenance.js';
 import { audit } from '../audit.js';
 import { q, tx, type Db } from '../db.js';
 import { notify } from '../notify.js';
@@ -68,6 +68,53 @@ export async function runOrderAlerts(now = new Date()) {
     for (const w of esc) await send(w, 2);
     for (const w of rem) if (!escIds.has(w.id)) await send(w, 1);
     return { skipped: false, reminded: rem.length, escalated: esc.length };
+  });
+  for (const e of events) publish(e);
+  return result;
+}
+
+/**
+ * Escalation ladder of stopped machines (Gestão → Configurações): an OS/OA with the machine stopped, still not finished
+ * (accepted or not), warns the people of each level once the level's time since the opening has passed; every level
+ * also warns the people of the levels before it. Each level fires once per order (work_orders.ladder_level); an order
+ * that already passed several levels (server asleep, ladder just configured) warns only the highest one. Orders opened
+ * more than 24 h ago are left out, so turning the ladder on does not warn about old forgotten orders.
+ */
+export async function runStoppedLadder(now = new Date()) {
+  const events: RealtimeEvent[] = [];
+  const result = await tx(async (db) => {
+    const got = (await db.query('SELECT pg_try_advisory_xact_lock(727005) AS ok')).rows[0].ok;
+    if (!got) return { skipped: true, warned: 0 };
+    const ladder = [...(await getConfig(db)).orders.stoppedLadder].filter((l) => l.minutes > 0).sort((a, b) => a.minutes - b.minutes);
+    if (!ladder.length) return { skipped: false, warned: 0 };
+    const rows = await q<any>(
+      `WITH lv AS (
+         SELECT w.id, (SELECT count(*) FROM unnest($2::int[]) m WHERE w.opened_at <= $1::timestamptz - make_interval(mins => m))::int AS lvl
+           FROM work_orders w
+          WHERE w.machine_stopped AND w.status IN ('aberta','em_atendimento','pausada') AND NOT w.scheduled AND NOT w.imported
+            AND w.opened_at > $1::timestamptz - interval '24 hours')
+       UPDATE work_orders w SET ladder_level = lv.lvl FROM lv
+        WHERE w.id = lv.id AND lv.lvl > w.ladder_level
+       RETURNING w.id, w.domain, w.code, w.asset_ref, w.location_type, w.component, w.tool_code, w.machine_stopped, w.kind, w.reason,
+                 w.description, w.opened_at, w.status, lv.lvl`,
+      [now, ladder.map((l) => l.minutes)], db);
+    for (const w of rows) {
+      const level = Math.min(w.lvl, ladder.length);
+      const to = ladder.slice(0, level).flatMap((l) => l.userIds);
+      const D = WO_DOMAIN[w.domain as WoDomain];
+      const waited = waitText((now.getTime() - new Date(w.opened_at).getTime()) / 60000);
+      const where = placeLabel(w);
+      await notify(db, events, {
+        userIds: to, type: 'escalonamento', workOrderId: w.id, dedupeKey: `escada:${level}:${w.id}`,
+        title: `${w.code}: ${where} PARADA há ${waited}`,
+        body: `${D.short} ${WO_STATUS_LABELS[w.status as WoStatus].toLowerCase()}${w.status === 'aberta' ? ' (ninguém aceitou)' : ''} · ${woCategory(w)} · ${String(w.description).slice(0, 140)}`,
+      });
+      await audit(db, {
+        actorId: null, action: `${D.short.toLowerCase()}.escada`, entityType: 'work_order', entityId: w.id,
+        data: { codigo: w.code, nivel: level, minutos: ladder[level - 1].minutes, espera: waited, pessoas: [...new Set(to)].length },
+      });
+    }
+    return { skipped: false, warned: rows.length };
   });
   for (const e of events) publish(e);
   return result;

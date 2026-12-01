@@ -453,5 +453,16 @@ function validateConfig(c: ReturnType<typeof mergeConfig>) {
   }
   if (o.stoppedRemindMinutes && o.stoppedManagerMinutes && o.stoppedManagerMinutes <= o.stoppedRemindMinutes) throw badRequest('Máquina parada: o aviso aos gestores deve vir depois da cobrança à equipe.');
   if (o.runningRemindMinutes && o.runningManagerMinutes && o.runningManagerMinutes <= o.runningRemindMinutes) throw badRequest('Máquina rodando: o aviso aos gestores deve vir depois da cobrança à equipe.');
+  const ladder = Array.isArray(o.stoppedLadder) ? o.stoppedLadder : [];
+  if (ladder.length > 6) throw badRequest('Escada de máquina parada: no máximo 6 níveis.');
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  let prev = 0;
+  for (const l of ladder) {
+    if (!l || !Number.isInteger(l.minutes) || l.minutes < 1 || l.minutes > 7 * 24 * 60) throw badRequest('Escada de máquina parada: tempo em minutos inteiros de 1 a 10080.');
+    if (l.minutes <= prev) throw badRequest('Escada de máquina parada: cada nível precisa de um tempo maior que o anterior.');
+    if (!Array.isArray(l.userIds) || l.userIds.length > 40 || !l.userIds.every((u) => typeof u === 'string' && uuid.test(u))) throw badRequest('Escada de máquina parada: pessoas inválidas.');
+    prev = l.minutes;
+  }
+  o.stoppedLadder = ladder.map((l) => ({ minutes: l.minutes, userIds: [...new Set(l.userIds)] }));
   c.shifts = cleanShifts(c.shifts);
 }
