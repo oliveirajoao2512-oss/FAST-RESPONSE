@@ -309,6 +309,16 @@ describe('manutenção programada com aprovação do gestor de Manutenção', ()
 });
 
 describe('onde foi o problema na máquina', () => {
+  it('quem finaliza corrige se a máquina ficou parada, e fica no histórico', async () => {
+    const tec = await new Client(ctx.app).login((await createUser('Tiago Manutentor', 'manutentor', null)).email);
+    const r = await open(operador, { assetRef: '8' });
+    expect(r.status).toBe(201);
+    expect((await tec.post(`/api/os/${r.body.id}/aceitar`)).status).toBe(200);
+    expect((await tec.post(`/api/os/${r.body.id}/finalizar`, { servico: 'Troca do sensor', maquinaParada: true })).status).toBe(200);
+    const o = await detail(r.body.id);
+    expect(o.machine_stopped).toBe(true);
+    expect(o.events.some((e: any) => e.action === 'parada_corrigida')).toBe(true);
+  });
   it('OS em máquina exige máquina, dispositivo ou trim die; montagem e ajuste não', async () => {
     expect((await open(operador, { component: undefined })).status).toBe(400);
     const r = await open(operador, { component: 'trim_die', description: 'Trim die desalinhado' });

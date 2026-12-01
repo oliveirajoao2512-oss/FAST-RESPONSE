@@ -702,6 +702,8 @@ function domainRoutes(app: FastifyInstance, d: WoDomain) {
       servico: z.string().trim().min(1, d === 'ajuste' ? 'descreva a ação tomada' : 'descreva o serviço realizado').max(2000), material: optText(500),
       /** colleagues who did the job together but were not on the order: they get the hours from the start of the work */
       ajudantes: z.array(uuid).max(10).default([]),
+      /** whoever did the job confirms whether the machine stood still (the opener may have answered wrong) */
+      maquinaParada: z.boolean().optional(),
     }), body);
     if (w.status !== 'em_atendimento' && w.status !== 'pausada') throw unprocessable(`Só uma ${D.short} em atendimento pode ser finalizada.`);
     if (!(await canHandle(ctx, w, areaId))) throw forbidden(`Só quem está atuando pode finalizar a ${D.short}.`);
@@ -722,6 +724,11 @@ function domainRoutes(app: FastifyInstance, d: WoDomain) {
       `UPDATE work_orders SET status = 'finalizada', finished_at = now(), finished_by = $2, service_done = $3, material = $4,
               transfer_from = NULL, transfer_to = NULL, suggested_to = NULL, pinned = false WHERE id = $1`,
       [w.id, ctx.actor.id, b.servico, b.material], ctx.db);
+    if (b.maquinaParada !== undefined && w.location_type === 'maquina' && !w.scheduled && b.maquinaParada !== w.machine_stopped) {
+      // corrected at the finish: the hour reports, the OEE and the stopped-machine indicators read the right answer
+      await q('UPDATE work_orders SET machine_stopped = $2 WHERE id = $1', [w.id, b.maquinaParada], ctx.db);
+      await event(ctx, w.id, 'parada_corrigida', { de: w.machine_stopped ? 'parada' : 'rodando', para: b.maquinaParada ? 'parada' : 'rodando' });
+    }
     await event(ctx, w.id, 'finalizou', { servico: b.servico, material: b.material });
     await audit(ctx.db, { actorId: ctx.actor.id, action: `${D.short.toLowerCase()}.finish`, entityType: 'work_order', entityId: w.id, data: { codigo: w.code }, ip: ctx.ip });
     await notify(ctx.db, ctx.events, {

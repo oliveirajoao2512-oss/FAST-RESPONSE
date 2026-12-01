@@ -827,6 +827,7 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
       </div>
 
       <div className="space-y-4 p-5">
+        <RunningOrders r={r} />
         {e ? (
           <MachineResult e={e} />
         ) : (
@@ -909,6 +910,33 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
   );
 }
 
+/**
+ * OS/OA of the machine in the hour opened as "machine running": they do not explain lost pieces. When the machine did
+ * stop, the leader says so here and the order counts as a stop (João, 01/12/2026).
+ */
+function RunningOrders({ r }: { r: RoundRow }) {
+  const qc = useQueryClient();
+  const stop = useMutation({
+    mutationFn: (ref: string) => post('/api/producao/ordem-parou', { ref }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['producao'] }),
+  });
+  if (!r.running?.length) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+      {r.running.map((o) => (
+        <div key={o.ref} className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-sm text-amber-900"><b>{o.label}</b><span className="block text-xs text-amber-800">{hm(new Date(o.start).toISOString())}–{hm(new Date(o.end).toISOString())} · aberta com a máquina rodando: não conta como parada</span></p>
+          <Button size="sm" loading={stop.isPending && stop.variables === o.ref}
+            onClick={() => { if (window.confirm(`A máquina ${r.machine} ficou parada durante a ${o.ref}? O tempo dela passa a contar como parada (fica registrado no histórico da ordem).`)) stop.mutate(o.ref); }}>
+            Essa ordem parou a máquina
+          </Button>
+        </div>
+      ))}
+      {stop.error && <p className="text-sm text-red-700">{errorMessage(stop.error)}</p>}
+    </div>
+  );
+}
+
 /** while the leader types: meta × real against the stops already registered in the hour, before saving */
 function LivePreview({ r, round, qty, brk, other }: { r: RoundRow; round: Round; qty: string | undefined; brk: number; other?: { minutes: number; reason: string; ref: string } | null }) {
   const start = DateTime.fromISO(round.start).toMillis(), end = DateTime.fromISO(round.end).toMillis();
@@ -937,9 +965,6 @@ function LivePreview({ r, round, qty, brk, other }: { r: RoundRow; round: Round;
       {c && clipped.reduce((t, s) => t + s.minutes, 0) > c.stopMin + 0.5 && (
         <p className="mt-0.5 text-xs">Paradas ao mesmo tempo contam uma vez só: {min(c.stopMin)} parada no total nesta hora.</p>
       )}
-      {(r.running ?? []).map((o) => (
-        <p key={o.ref} className="mt-0.5 text-xs text-gray-500">{o.label}: aberta com a máquina rodando, não conta como parada.</p>
-      ))}
     </div>
   );
 }

@@ -10,7 +10,8 @@ import { shiftOf } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
 import type { SessionUser } from '../context.js';
-import { one, pool, q, type Db } from '../db.js';
+import { one, pool, q, tx, type Db } from '../db.js';
+import { publish } from '../realtime.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { coproductMap, markCoproducts, parseCoproducts } from '../services/coproducts.js';
 import { parsePlanCycles, planMachineKey } from '../services/productionPlanImport.js';
@@ -474,6 +475,30 @@ export async function productionRoutes(app: FastifyInstance) {
       RETURNING machine, pn, cycle_seconds::float AS cycle, cavities, source`, [b.machine, b.pn]);
     if (!old) throw badRequest('Esse PN já não está nessa máquina.');
     await audit(pool, { actorId: u.id, action: 'producao.padrao_removido', entityType: 'production_standard', entityId: `${old.machine}|${old.pn}`, data: { antes: old } });
+    return { ok: true };
+  });
+
+  /**
+   * An OS/OA opened as "machine running" that in fact stopped the machine (João, 01/12/2026: máquina 8 at 6:30): the
+   * leader tells it in the hour round and the order becomes a stop, for the hour reports and for the indicators.
+   * Recorded in the order's history with who said it.
+   */
+  app.post('/api/producao/ordem-parou', async (req) => {
+    const u = requireUser(req);
+    await guard(u);
+    const { ref } = parse(z.object({ ref: z.string().trim().min(3).max(40) }), req.body);
+    const w = await one<{ id: string; code: string; machine_stopped: boolean; location_type: string | null; scheduled: boolean; status: string }>(
+      `SELECT id, code, machine_stopped, location_type, scheduled, status FROM work_orders WHERE code = $1`, [ref]);
+    if (!w) throw notFound('Ordem não encontrada.');
+    if (w.location_type !== 'maquina' || w.scheduled || ['cancelada', 'recusada', 'em_analise'].includes(w.status)) throw badRequest(`A ${w.code} não é uma ordem de máquina que possa contar como parada.`);
+    if (w.machine_stopped) return { ok: true };
+    await tx(async (db) => {
+      await q('UPDATE work_orders SET machine_stopped = true, updated_at = now(), version = version + 1 WHERE id = $1', [w.id], db);
+      await q(`INSERT INTO work_order_events (work_order_id, actor_id, action, data) VALUES ($1,$2,'parada_corrigida',$3)`,
+        [w.id, u.id, JSON.stringify({ de: 'rodando', para: 'parada', origem: 'apontamento da produção' })], db);
+      await audit(db, { actorId: u.id, action: 'producao.ordem_parou', entityType: 'work_order', entityId: w.id, data: { codigo: w.code } });
+    });
+    publish({ type: 'os.changed' });
     return { ok: true };
   });
 

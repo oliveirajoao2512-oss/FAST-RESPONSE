@@ -249,6 +249,7 @@ export function eventText(e: { action: string; data: Record<string, any> }): str
     case 'pausou': return `pausou: ${d.motivo}`;
     case 'retomou': return 'retomou o atendimento';
     case 'finalizou': return 'finalizou a ordem';
+    case 'parada_corrigida': return `corrigiu: a máquina ficou ${d.para === 'parada' ? 'PARADA' : 'rodando'} (na abertura estava ${d.de})${d.origem ? ` · pelo ${d.origem}` : ''}`;
     case 'cancelou': return `cancelou a ordem: ${d.motivo}`;
     case 'priorizou': return [d.prioridade && `prioridade ${d.prioridade}`, d.topo].filter(Boolean).join('; ');
     case 'indicou': return `indicou a ordem para ${d.para}`;

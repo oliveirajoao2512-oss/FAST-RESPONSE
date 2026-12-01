@@ -465,6 +465,9 @@ function FinishModal({ o, team, onClose, onDone }: { o: WorkOrderDetail; team: T
   const [files, setFiles] = useState<File[]>([]);
   const [helpers, setHelpers] = useState<string[]>([]);
   const [askHelpers, setAskHelpers] = useState(false);
+  // the opener may have answered "machine stopped" wrong: whoever did the job confirms it (João, 01/12/2026)
+  const asksStop = o.location_type === 'maquina' && !o.scheduled;
+  const [stopped, setStopped] = useState(o.machine_stopped);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const confirm = async () => {
@@ -472,7 +475,7 @@ function FinishModal({ o, team, onClose, onDone }: { o: WorkOrderDetail; team: T
     setError(null);
     try {
       if (files.length) await uploadWoFiles(D.api, o.id, files, 'servico');
-      await post(`${D.api}/${o.id}/finalizar`, { servico: servico.trim(), material: material.trim() || null, ajudantes: helpers });
+      await post(`${D.api}/${o.id}/finalizar`, { servico: servico.trim(), material: material.trim() || null, ajudantes: helpers, ...(asksStop ? { maquinaParada: stopped } : {}) });
       await qc.invalidateQueries({ queryKey: ['os'] });
       toast('ok', `${o.code} finalizada. Quem abriu foi avisado.`);
       onDone();
@@ -489,6 +492,16 @@ function FinishModal({ o, team, onClose, onDone }: { o: WorkOrderDetail; team: T
         <Field label={adj ? 'Ação tomada' : 'O que foi feito?'} required><Textarea value={servico} onChange={(e) => setServico(e.target.value)} rows={3} maxLength={2000} placeholder={adj ? 'Ex.: ajustado tempo de sopro e peso conferido' : 'Ex.: troca do retentor do cilindro e teste de vazamento'} /></Field>
         <Field label={adj ? 'Observações' : 'Material utilizado'}><Input value={material} onChange={(e) => setMaterial(e.target.value)} maxLength={500} placeholder="Opcional" /></Field>
         <PhotoPicker files={files} onChange={setFiles} label="Foto do serviço (opcional)" />
+        {asksStop && (
+          <div className="rounded-lg border border-gray-200 px-3 py-2.5">
+            <span className="block text-sm font-medium text-gray-700">A máquina {o.asset_ref} ficou parada durante o {adj ? 'ajuste' : 'serviço'}?</span>
+            <div className="mt-1.5 flex gap-2" role="radiogroup" aria-label="A máquina ficou parada">
+              <Button size="sm" kind={stopped ? 'primary' : 'secondary'} onClick={() => setStopped(true)}>Sim, parada</Button>
+              <Button size="sm" kind={!stopped ? 'primary' : 'secondary'} onClick={() => setStopped(false)}>Não, rodando</Button>
+            </div>
+            <p className="mt-1 text-xs text-gray-500">{stopped !== o.machine_stopped ? `Na abertura foi marcado "${o.machine_stopped ? 'parada' : 'rodando'}": a correção fica no histórico e vale para o apontamento da produção.` : 'Vem do que foi marcado na abertura; corrija se estiver errado.'}</p>
+          </div>
+        )}
         {team.length > 0 && (
           <div className="rounded-lg border border-gray-200 px-3 py-2.5">
             <span className="block text-sm font-medium text-gray-700">{o.workers.length > 1 ? `Feita por ${o.workers.map((w) => w.name.split(' ')[0]).join(', ')}. ` : ''}Mais alguém fez este serviço junto?</span>

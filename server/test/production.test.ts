@@ -280,6 +280,23 @@ describe('apontamento e conferência (API)', () => {
     expect((await send(0)).body).toMatchObject({ added: 0, updated: 0, same: 4 });
   });
 
+  it('ordem aberta com a máquina rodando passa a contar como parada quando o líder confirma', async () => {
+    const t = base - 5 * H;
+    const os = await operador.post('/api/os', { areaId: prod, location: 'maquina', assetRef: '12', component: 'maquina', kind: 'mecanica', machineStopped: false, description: 'Barulho no motor' });
+    expect(os.status).toBe(201);
+    await q(`UPDATE work_orders SET opened_at = $2, finished_at = $3, status = 'finalizada' WHERE id = $1`, [os.body.id, new Date(t + 10 * MIN), new Date(t + 40 * MIN)]);
+    expect((await report(lider, '12', 'PN-A', t, t + H, 30)).status).toBe(201);
+    const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const conf = async () => (await lider.get(`/api/producao/conferencia?machine=12&from=${day(t - 30 * H)}&to=${day(Date.now() + 30 * H)}`)).body.entries
+      .find((e: any) => +new Date(e.start) === t);
+    expect((await conf()).stopMin).toBe(0);
+    expect((await operador.post('/api/producao/ordem-parou', { ref: os.body.code })).status).toBe(403);
+    expect((await lider.post('/api/producao/ordem-parou', { ref: os.body.code })).status).toBe(200);
+    expect((await conf())).toMatchObject({ stopMin: 30, justifiedMin: 30 });
+    const ev = await q<any>(`SELECT action, data FROM work_order_events WHERE work_order_id = $1 AND action = 'parada_corrigida'`, [os.body.id]);
+    expect(ev[0].data).toMatchObject({ de: 'rodando', para: 'parada' });
+  });
+
   it('co-produtos: importa a lista, só gestor edita e o tempo da máquina conta uma vez no OEE', async () => {
     const c = (v: string | number | null) => ({ v });
     const buf = writeXlsx([{ name: 'Lista Co-Produtos', rows: [
