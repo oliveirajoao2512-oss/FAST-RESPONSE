@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { productionAccess } from '../../shared/production.js';
+import { NO_PROGRAM_REASON, productionAccess } from '../../shared/production.js';
 import { q } from '../src/db.js';
 import { runProductionRoundNotice, shiftOfHour } from '../src/routes/productionRound.js';
 import { resetMaintenanceAreaCache } from '../src/routes/workOrders.js';
@@ -113,7 +113,7 @@ describe('rodada da hora', () => {
     const start = wed.toISO(), end = wed.plus({ hours: 1 }).toISO();
     const r = await lider.post('/api/producao/rodada', { start, end, items: [
       { machine: '12', pn: '10007770001', quantity: 45 }, // 15 min stopped: justified
-      { machine: '4', pn: '10007770002', quantity: 30, breakMinutes: 30 }, // half an hour of lunch: on target
+      { machine: '20', pn: '10007770002', quantity: 30, breakMinutes: 30 }, // half an hour of lunch: on target
       { machine: '4', pn: '10007770003', quantity: 120 }, // 30 min lost, no stop
       { machine: 'X99', pn: '1', quantity: 1 },
     ] });
@@ -122,11 +122,11 @@ describe('rodada da hora', () => {
     expect(r.body.errors).toMatchObject([{ machine: 'X99' }]);
     const by = (m: string, pn: string) => r.body.entries.find((e: any) => e.machine === m && e.pn === pn);
     expect(by('12', '10007770001')).toMatchObject({ expected: 60, quantity: 45, lossMin: 15, stopMin: 15, unjustifiedMin: 0, status: 'justificada' });
-    expect(by('4', '10007770002')).toMatchObject({ expected: 30, status: 'meta', breakMin: 30 });
+    expect(by('20', '10007770002')).toMatchObject({ expected: 30, status: 'meta', breakMin: 30 });
     expect(by('4', '10007770003')).toMatchObject({ expected: 240, lossMin: 30, unjustifiedMin: 30, unjustifiedPieces: 120, status: 'divergencia' });
 
     const again = (await lider.get(`/api/producao/rodada?end=${encodeURIComponent(end!)}`)).body;
-    expect(again.pending).toBe(1);
+    expect(again.pending).toBe(2);
     // the stops of the hour come with the row, so the tablet compares while the leader types
     expect(again.rows.find((x: any) => x.machine === '12').stops).toMatchObject([{ source: 'manutencao' }]);
     expect(again.rows.find((x: any) => x.machine === '20').stops).toEqual([]);
@@ -147,8 +147,8 @@ describe('rodada da hora', () => {
     expect(before.totals).toMatchObject({ scrap: 120, pendingReason: 1 });
     expect(before.losses.find((l: any) => l.key === 'pendente').min).toBe(30);
     expect(before.scrapByReason).toEqual([{ reason: 'Sem defeito informado', pieces: 120 }]);
-    expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: 'Rebarba', kind: 'refugo' })).status).toBe(400);
-    expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: 'Rebarba', kind: 'refugo', scrapPieces: 120 })).status).toBe(200);
+    expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: '11 Excesso de rebarba/bocal', kind: 'refugo' })).status).toBe(400);
+    expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: '11 Excesso de rebarba/bocal', kind: 'refugo', scrapPieces: 120 })).status).toBe(200);
 
     const o = (await lider.get(`/api/producao/oee?from=${wed.toISODate()}&to=${wed.toISODate()}`)).body;
     // planned 60 + 30 (half hour of lunch) + 60 = 150 min; 15 min of OS on machine 12; 120 bad pieces = 30 min at 4 pç/min
@@ -159,8 +159,8 @@ describe('rodada da hora', () => {
     expect(o.totals.oee).toBeCloseTo(0.7);
     expect(o.losses.find((l: any) => l.key === 'manutencao').min).toBe(15);
     expect(o.losses.find((l: any) => l.key === 'refugo').min).toBe(30);
-    expect(o.scrapByReason).toEqual([{ reason: 'Rebarba', pieces: 120 }]);
-    expect(o.byMachine.map((m: any) => m.key)).toEqual(['4', '12']);
+    expect(o.scrapByReason).toEqual([{ reason: '11 Excesso de rebarba/bocal', pieces: 120 }]);
+    expect(o.byMachine.map((m: any) => m.key)).toEqual(['4', '12', '20']);
     expect(o.series).toHaveLength(24);
     // the same hour told as pieces not made: no scrap, the loss goes to the Performance
     await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: 'Falta de M.O', kind: 'ritmo' });
@@ -169,6 +169,26 @@ describe('rodada da hora', () => {
     expect(o2.totals.performance).toBeCloseTo(105 / 135);
     expect(o2.rhythmByReason).toEqual([{ reason: 'Falta de M.O', min: 30 }]);
     expect((await operador.get(`/api/producao/oee`)).status).toBe(403);
+  });
+
+  it('travas: parada da máquina vale para todos os PNs, só códigos da lista, sem programação não é refugo', async () => {
+    const other = wed.minus({ days: 7 }); // another day, so the panel and OEE of `wed` stay as they are
+    const start = other.plus({ hours: 6 }).toISO(), end = other.plus({ hours: 7 }).toISO();
+    // free text instead of a stop code is refused
+    const bad = await lider.post('/api/producao/rodada', { start, end, items: [{ machine: '4', pn: '10007770002', quantity: 100, otherStopMinutes: 10, otherStopReason: '10 min aguardando' }] });
+    expect(bad.body.errors[0].erro).toMatch(/lista de códigos/);
+    // the first PN tells 15 min without packaging; the second PN of the machine takes the same stop
+    await lider.post('/api/producao/rodada', { start, end, items: [{ machine: '4', pn: '10007770002', quantity: 180, otherStopMinutes: 15, otherStopReason: '13 Falta de embalagem' }] });
+    const r = await lider.post('/api/producao/rodada', { start, end, items: [{ machine: '4', pn: '10007770003', quantity: 180, otherStopMinutes: 5, otherStopReason: '16 Ajuste de processo' }] });
+    expect(r.body.entries[0]).toMatchObject({ otherStopMinutes: 15, otherStopReason: '13 Falta de embalagem', stopMin: 15 });
+    // the defect of the scrap only from the list, and never more pieces than the cycle allows
+    const id = r.body.entries[0].id;
+    expect((await lider.post(`/api/producao/apontamentos/${id}/motivo`, { kind: 'refugo', scrapPieces: 5, reason: '10 min Aguardando processo' })).status).toBe(400);
+    expect((await lider.post(`/api/producao/apontamentos/${id}/motivo`, { kind: 'refugo', scrapPieces: 9999, reason: '01 Contaminação' })).status).toBe(400);
+    // a machine with nothing programmed: planned time off, no loss and no scrap
+    const s2 = other.plus({ hours: 7 }).toISO(), e2 = other.plus({ hours: 8 }).toISO();
+    const np = await lider.post('/api/producao/rodada', { start: s2, end: e2, items: [{ machine: '12', pn: '10007770001', quantity: 0, otherStopMinutes: 60, otherStopReason: NO_PROGRAM_REASON }] });
+    expect(np.body.entries[0]).toMatchObject({ plannedMin: 0, expected: 0, status: 'meta', unjustifiedPieces: 0 });
   });
 
   it('refeição por horário: conta os minutos de cada hora e a hora seguinte já vem com ela', async () => {
@@ -229,13 +249,13 @@ describe('rodada da hora', () => {
     const gestor = await new Client(ctx.app).login('gestor.producao.r@teste.local');
     const all = (await gestor.get(url)).body;
     expect(all.plans).toMatchObject({ days: 1, withPlan: 1, withoutQty: 0 });
-    // 12: 800 (T1+T2), 4: 200 + 100, 20: 900; reported: 12 → 45, 4 → 30 + 120, 20 → 40 + 50 + 30
-    expect(all.kpis).toMatchObject({ planned: 2000, produced: 315, remaining: 1705 });
+    // 12: 800 (T1+T2), 4: 200 + 100, 20: 900; reported: 12 → 45, 4 → 120, 20 → 30 + 40 + 50 + 30 (meal and stops are the machine's, so the half hour of lunch went to machine 20)
+    expect(all.kpis).toMatchObject({ planned: 2000, produced: 315, remaining: 1735 });
     const t1 = (await admin.get(`${url}&shift=1`)).body;
-    expect(t1.kpis).toMatchObject({ planned: 1000, produced: 315, remaining: 705, priority: { n: 1, done: 0 } });
-    expect(t1.kpis.adherence).toBeCloseTo(0.295);
+    expect(t1.kpis).toMatchObject({ planned: 1000, produced: 315, remaining: 735, priority: { n: 1, done: 0 } });
+    expect(t1.kpis.adherence).toBeCloseTo(0.265);
     expect(t1.priority).toMatchObject([{ machine: '12', pn: '10007770001', planned: 400, produced: 45, remaining: 355, note: 'Super crítico' }]);
-    expect(t1.byMachine.map((m: any) => [m.machine, m.planned, m.produced])).toEqual([['4', 300, 150], ['12', 400, 45], ['20', 300, 120]]);
+    expect(t1.byMachine.map((m: any) => [m.machine, m.planned, m.produced])).toEqual([['4', 300, 120], ['12', 400, 45], ['20', 300, 150]]);
     expect(t1.byShift.find((s: any) => s.key === '1')).toMatchObject({ planned: 1000, produced: 315 });
     expect(t1.heat.find((h: any) => h.machine === '20').cells[wed.hour + 1].n).toBe(1);
     const prio = (await admin.get(`${url}&priority=1`)).body;

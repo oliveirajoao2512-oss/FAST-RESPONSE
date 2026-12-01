@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
   addOee, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
-  STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeSum, type StopInput,
+  NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
@@ -307,13 +307,27 @@ export async function productionRoutes(app: FastifyInstance) {
     const scrap = b.kind === 'refugo' && b.scrapPieces! > 0 ? b.scrapPieces! : null;
     if (scrap && !(b.reason && b.reason.length >= 3)) throw badRequest('Informe o defeito do refugo.');
     if (!scrap && stopMin === 0 && !(b.reason && b.reason.length >= 3)) throw badRequest('Descreva o motivo.');
-    const old = await one<{ gap_reason: string | null; gap_kind: string | null; scrap_pieces: number | null; other_stop_minutes: number | null; other_stop_reason: string | null }>(
-      'SELECT gap_reason, gap_kind, scrap_pieces, other_stop_minutes, other_stop_reason FROM production_entries WHERE id = $1', [id]);
+    // closed lists (João, 01/12/2026: a stop had been typed as the defect of the scrap)
+    if (stopMin > 0 && b.stopReason !== NO_PROGRAM_REASON && !OTHER_STOP_REASONS.includes(b.stopReason!)) throw badRequest('Escolha o motivo da parada na lista de códigos.');
+    if (scrap && !SCRAP_REASONS.includes(b.reason!)) throw badRequest('Escolha o defeito do refugo na lista de defeitos.');
+    const old = await one<{ gap_reason: string | null; gap_kind: string | null; scrap_pieces: number | null; other_stop_minutes: number | null; other_stop_reason: string | null;
+      machine: string; period_start: Date; period_end: Date; cycle: number | null; cavities: number | null; quantity: number }>(
+      `SELECT gap_reason, gap_kind, scrap_pieces, other_stop_minutes, other_stop_reason, machine, period_start, period_end,
+              cycle_seconds::float AS cycle, cavities, quantity FROM production_entries WHERE id = $1`, [id]);
     if (!old) throw notFound();
+    // scrap can never be more than the machine could make in the hour
+    if (scrap && old.cycle) {
+      const most = Math.ceil(((+old.period_end - +old.period_start) / 1000 / old.cycle) * (old.cavities || 1));
+      if (scrap > most) throw badRequest(`Refugo maior do que a máquina faz no período (no máximo ${most} peças pelo ciclo).`);
+    }
     const reason = scrap || !stopMin ? b.reason! : b.stopReason!;
     await q(`UPDATE production_entries SET gap_reason = $2, gap_reason_by = $3, gap_reason_at = now(), gap_kind = $4, scrap_pieces = $5,
                other_stop_minutes = $6, other_stop_reason = $7 WHERE id = $1`,
       [id, reason, u.id, scrap ? 'refugo' : b.kind === 'ritmo' ? 'ritmo' : null, scrap, stopMin || null, stopMin ? b.stopReason : null]);
+    // the stop is the machine's: the other PNs of the machine in the same hour get the same stop
+    await q(`UPDATE production_entries SET other_stop_minutes = $2, other_stop_reason = $3
+              WHERE id <> $1 AND upper(replace(machine, ' ', '')) = upper(replace($4, ' ', '')) AND period_start = $5 AND period_end = $6`,
+      [id, stopMin || null, stopMin ? b.stopReason : null, old.machine, old.period_start, old.period_end]);
     // co-produtos saved in the same hour with this main PN and still without a reason take the same answer (same shots);
     // each one can still be corrected on its own in the Conferência
     const copied = await q<{ id: string }>(

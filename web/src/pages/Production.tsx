@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Cl
 import { DateTime } from 'luxon';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  CHECK_STATUS, PRODUCTION_TOLERANCE_MIN, OTHER_STOP_GROUPS, SCRAP_REASONS, STOP_SOURCE_LABEL, checkProduction, type GapKind, machineKey, type CheckStatus, type StopSource,
+  CHECK_STATUS, NO_PROGRAM_REASON, PRODUCTION_TOLERANCE_MIN, OTHER_STOP_GROUPS, SCRAP_REASONS, STOP_SOURCE_LABEL, checkProduction, type GapKind, machineKey, type CheckStatus, type StopSource,
 } from '@shared/production';
 import { normalizePn } from '@shared/maintenance';
 import { shiftOf } from '@shared/shifts';
@@ -29,7 +29,7 @@ interface Entry {
   coOf?: string | null;
   cycleSeconds: number | null; cavities: number | null; standardFrom: 'maquina' | 'outra_maquina' | 'atual' | null; standardMachine: string | null;
   reason: string | null; reasonBy: string | null; reasonAt: string | null; message: string | null; canEdit: boolean;
-  gapKind: GapKind | null; scrapPieces: number | null; otherStopMinutes: number | null; otherStopReason: string | null;
+  gapKind: GapKind | null; scrapPieces: number | null; otherStopMinutes: number | null; otherStopReason: string | null; breakStart?: string | null; breakEnd?: string | null;
   status: CheckStatus; periodMin: number; breakMin: number; plannedMin: number; ratePerHour: number | null; expected: number | null; quantity: number;
   lossPieces: number | null; lossMin: number | null; stopMin: number; justifiedMin: number | null; unjustifiedMin: number | null;
   unjustifiedPieces: number | null; aboveStandard: boolean; stopsExceedLoss: boolean; stops: Stop[];
@@ -778,11 +778,15 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
   const qc = useQueryClient();
   const [qty, setQty] = useState('');
   // meal by its times (it does not always start on the hour); one told in the previous hour comes filled in
+  // meal and stops are the machine's: another PN of the machine already reported in the hour brings them (and they
+  // cannot be told differently here)
+  const sib = round.rows.find((o) => o !== r && o.machine === r.machine && o.entry)?.entry ?? null;
   const [meal, setMeal] = useState<{ from: string; to: string } | null>(() =>
-    r.meal ? { from: hm(r.meal.start), to: hm(r.meal.end) } : null);
+    sib?.breakStart && sib.breakEnd ? { from: hm(sib.breakStart), to: hm(sib.breakEnd) } : r.meal ? { from: hm(r.meal.start), to: hm(r.meal.end) } : null);
   const mealIso = meal ? mealInterval(meal, round.start) : null;
   // the machine stood still part of the hour for a reason with no OS/OA/setup (João: it can produce some and stop)
-  const [stop, setStop] = useState<{ reason: string; min: string } | null>(null);
+  const [stop, setStop] = useState<{ reason: string; min: string } | null>(() =>
+    sib?.otherStopMinutes && sib.otherStopReason !== NO_PROGRAM_REASON ? { reason: sib.otherStopReason ?? '', min: String(sib.otherStopMinutes) } : null);
   const stopMinN = stop && stop.reason ? Number(stop.min) || 0 : 0;
   const brk = mealIso ? Math.round(Math.max(0, Math.min(+mealIso.end, +new Date(round.end)) - Math.max(+mealIso.start, +new Date(round.start))) / 60_000) : 0;
   const [err, setErr] = useState<string | null>(null);
@@ -791,6 +795,15 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
   // co-products of this PN still to report in the hour: same shots, so they go with the same quantity (João, 01/12/2026)
   const coRows = round.rows.filter((o) => o !== r && o.machine === r.machine && !o.entry && (r.coProducts ?? []).includes(o.pn));
   const [withCo, setWithCo] = useState(true);
+  // nothing programmed on the machine in the hour: planned time off for all its PNs still to report, not scrap
+  const pending = round.rows.filter((o) => o.machine === r.machine && !o.entry);
+  const noProgram = useMutation({
+    mutationFn: () => post<{ saved: number; errors: { erro: string }[] }>('/api/producao/rodada', {
+      start: round.start, end: round.end,
+      items: pending.map((x) => ({ machine: x.machine, pn: x.pn, quantity: 0, otherStopMinutes: Math.round((+new Date(round.end) - +new Date(round.start)) / 60_000), otherStopReason: NO_PROGRAM_REASON })),
+    }),
+    onSuccess: async (x) => { setErr(x.errors[0]?.erro ?? null); onSaved(); await qc.invalidateQueries({ queryKey: ['producao'] }); },
+  });
   const save = useMutation({
     mutationFn: () => {
       const common = { quantity: Number(qty), breakMinutes: brk, ...(mealIso ? { breakStart: mealIso.start.toISOString(), breakEnd: mealIso.end.toISOString() } : {}), ...(stopMinN > 0 ? { otherStopMinutes: stopMinN, otherStopReason: stop!.reason } : {}) };
@@ -847,6 +860,10 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
                   <span className="block text-sm text-sky-700">saem na mesma batida; se algum teve quantidade diferente, desmarque e aponte separado</span></span>
               </label>
             )}
+            {sib ? (
+              <p className="rounded-xl bg-gray-50 px-4 py-3 text-sm text-gray-700">Refeição e paradas já informadas nesta hora para a máquina {r.machine} (PN {sib.pn}): valem para este PN também. Para mudar, corrija na Conferência.</p>
+            ) : (
+            <>
             <div>
               <div className="mb-1.5 text-sm font-medium text-gray-700">Parou para refeição nesta hora?</div>
               <div className="grid grid-cols-2 gap-2">
@@ -878,8 +895,17 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
                   </button>
                 ))}
               </div>
+              {stop && (r.stops ?? []).length > 0 && <div className="mt-2"><DuplicateStopNote stops={r.stops!} /></div>}
               {stop && <div className="mt-2"><StopPicker reason={stop.reason} setReason={(x) => setStop({ ...stop, reason: x })} minutes={stop.min} setMinutes={(x) => setStop({ ...stop, min: x })} big /></div>}
             </div>
+            {qty === '' && (
+              <button onClick={() => { if (window.confirm(`A máquina ${r.machine} ficou sem programação a hora toda? A hora sai do tempo planejado${pending.length > 1 ? ` (para os ${pending.length} PNs dela)` : ''}, sem refugo.`)) noProgram.mutate(); }}
+                disabled={noProgram.isPending} className="w-full rounded-xl border-2 border-dashed border-gray-300 py-3 text-base font-semibold text-gray-600">
+                Máquina sem programação nesta hora
+              </button>
+            )}
+            </>
+            )}
             <div className="grid grid-cols-3 gap-2">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map((k) => (
                 <button key={k} onClick={() => press(k)} aria-label={k === '⌫' ? 'Apagar' : k === 'C' ? 'Limpar' : k}
@@ -934,6 +960,15 @@ function RunningOrders({ r }: { r: RoundRow }) {
       ))}
       {stop.error && <p className="text-sm text-red-700">{errorMessage(stop.error)}</p>}
     </div>
+  );
+}
+
+/** a stop told by hand while an OS/OA/setup already stopped the machine in the hour: it may be the same one */
+function DuplicateStopNote({ stops }: { stops: { source: StopSource; ref: string; label: string }[] }) {
+  return (
+    <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-300">
+      Já conta como parada nesta hora: <b>{stops.map((s) => s.ref.startsWith('informada') ? s.label : `${STOP_SOURCE_LABEL[s.source]} ${s.ref}`).join(', ')}</b>. Informe aqui só uma parada <b>diferente</b> dessa, para não contar duas vezes.
+    </p>
   );
 }
 
@@ -1066,7 +1101,10 @@ function GapReason({ e, big }: { e: Entry; big?: boolean }) {
       </div>
     );
   }
-  const ok = (!stopped || (stopReason.length >= 3 && usedStop > 0)) && (!needsScrap || defect.trim().length >= 3);
+  // only the codes of the lists (João, 01/12/2026: a stop had been typed as the defect)
+  const ok = (!stopped || (stopReason.length >= 3 && usedStop > 0)) && (!needsScrap || SCRAP_REASONS.includes(defect));
+  // a stop of an OS/OA/setup already counted in the hour: the one told here must be another one
+  const registered = e.stops.filter((s) => s.source !== 'outro');
   const chip = (on: boolean) => cx('rounded-lg border-2 text-left font-semibold leading-tight', big ? 'px-2.5 py-2 text-sm' : 'px-2 py-1 text-xs', on ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-white text-red-900');
   return (
     <div className="space-y-3 rounded-xl border-2 border-red-200 bg-red-50 p-3">
@@ -1084,6 +1122,7 @@ function GapReason({ e, big }: { e: Entry; big?: boolean }) {
             </button>
           ))}
         </div>
+        {stopped && registered.length > 0 && <DuplicateStopNote stops={registered} />}
         {stopped && <StopPicker reason={stopReason} setReason={setStopReason} minutes={stopMin} setMinutes={setStopMin} all={gapMin} big={big} />}
       </div>
 
@@ -1095,8 +1134,6 @@ function GapReason({ e, big }: { e: Entry; big?: boolean }) {
           <div className={cx('grid grid-cols-2 gap-1.5 overflow-y-auto rounded-lg bg-white p-2 sm:grid-cols-3', big ? 'max-h-72' : 'max-h-56')}>
             {SCRAP_REASONS.map((r) => <button key={r} onClick={() => setDefect(r)} className={chip(defect === r)}>{r}</button>)}
           </div>
-          <Input value={defect} onChange={(x) => setDefect(x.target.value)} onKeyDown={(x) => { if (x.key === 'Enter' && ok) save.mutate(); }}
-            placeholder="Ou escreva o defeito" maxLength={1000} className="text-base" />
         </div>
       ) : stopped && usedStop > 0 ? (
         <p className="text-sm font-semibold text-sky-800">A parada explica o tempo: não vira refugo.</p>

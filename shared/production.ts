@@ -39,6 +39,11 @@ export const OTHER_STOP_GROUPS: { group: string; reasons: string[] }[] = [
   { group: 'Ajustes', reasons: ['06 Ajuste início de produção', '16 Ajuste de processo', '20 Fechador de parison', '31 Ajuste molde / ferramenta', '37 Ajuste após manutenção'] },
 ];
 export const OTHER_STOP_REASONS = OTHER_STOP_GROUPS.flatMap((g) => g.reasons);
+/**
+ * The machine had nothing programmed in the hour (João, 01/12/2026: máquina 11 "sem programação" had been typed as 72
+ * pieces of scrap). It is planned time off, like the meal: it leaves the planned time, it is not a loss nor scrap.
+ */
+export const NO_PROGRAM_REASON = 'Máquina sem programação';
 
 export interface StopInput { source: StopSource; ref: string; label: string; start: number; end: number }
 export interface StopInPeriod extends StopInput {
@@ -117,9 +122,11 @@ export function checkProduction(i: CheckInput): CheckResult {
   const clipped = clipStops(i.stops, i.start, i.end);
   const stops = clipped.stops;
   let totalMin = clipped.totalMin;
-  const breakMin = Math.min(periodMin, Math.max(0, i.breakMin ?? 0));
+  // "sem programação" is planned time off (like the meal), not a stop that explains a loss
+  const noProgram = i.otherStop && i.otherStop.reason === NO_PROGRAM_REASON ? Math.max(0, i.otherStop.minutes) : 0;
+  const breakMin = Math.min(periodMin, Math.max(0, i.breakMin ?? 0) + noProgram);
   // the told stop adds to the registered ones, never beyond the time the machine should have run
-  if (i.otherStop && i.otherStop.minutes > 0) {
+  if (i.otherStop && i.otherStop.minutes > 0 && !noProgram) {
     const add = Math.max(0, Math.min(i.otherStop.minutes, periodMin - breakMin - totalMin));
     totalMin += add;
     stops.push({ source: 'outro', ref: i.otherStop.ref, label: i.otherStop.reason, start: i.end, end: i.end, minutes: round1(add), overlapMinutes: 0 });

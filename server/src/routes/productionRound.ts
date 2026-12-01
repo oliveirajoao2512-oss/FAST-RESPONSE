@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
-import { canEditStandards, canReportProduction, machineKey, productionAccess } from '../../../shared/production.js';
+import { canEditStandards, canReportProduction, machineKey, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
 import { OFF_SHIFT, shiftOf, type Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -254,8 +254,21 @@ export async function productionRoundRoutes(app: FastifyInstance) {
           breakMin = Math.round(Math.max(0, Math.min(it.breakEnd.getTime(), b.end.getTime()) - Math.max(it.breakStart.getTime(), b.start.getTime())) / 60_000);
         }
         if (breakMin * 60_000 >= b.end.getTime() - b.start.getTime()) throw badRequest('A refeição precisa ser menor que o período.');
-        const otherMin = it.otherStopMinutes ?? 0;
-        if (otherMin > 0 && !(it.otherStopReason && it.otherStopReason.length >= 3)) throw badRequest('Informe o motivo da parada.');
+        let otherMin = it.otherStopMinutes ?? 0;
+        let otherReason = otherMin > 0 ? it.otherStopReason ?? null : null;
+        if (otherMin > 0 && !(otherReason && otherReason.length >= 3)) throw badRequest('Informe o motivo da parada.');
+        // only the plant's stop codes (João, 01/12/2026: free text ended up in the wrong field)
+        if (otherReason && otherReason !== NO_PROGRAM_REASON && !OTHER_STOP_REASONS.includes(otherReason)) throw badRequest('Escolha o motivo da parada na lista de códigos.');
+        // meal and stops belong to the machine, not to the PN: a PN reported after another of the same machine in the
+        // same hour takes what was told there
+        const sib = await one<{ break_minutes: number; break_start: Date | null; break_end: Date | null; other_stop_minutes: number | null; other_stop_reason: string | null }>(
+          `SELECT break_minutes, break_start, break_end, other_stop_minutes, other_stop_reason FROM production_entries
+            WHERE upper(replace(machine, ' ', '')) = $1 AND period_start = $2 AND period_end = $3 ORDER BY created_at LIMIT 1`,
+          [machineKey(machine), b.start, b.end]);
+        if (sib) {
+          breakMin = sib.break_minutes; it.breakStart = sib.break_start; it.breakEnd = sib.break_end;
+          otherMin = sib.other_stop_minutes ?? 0; otherReason = sib.other_stop_reason;
+        }
         if (otherMin + breakMin > (b.end.getTime() - b.start.getTime()) / 60_000) throw badRequest('Parada e refeição passam do tempo da hora.');
         await checkPeriod(machine, pn, b.start, b.end, null);
         const std = await findStandard(machine, pn);
@@ -263,7 +276,7 @@ export async function productionRoundRoutes(app: FastifyInstance) {
           `INSERT INTO production_entries (machine, pn, shift, period_start, period_end, quantity, cycle_seconds, cavities, standard_machine, note, leader_id, break_minutes, break_start, break_end, other_stop_minutes, other_stop_reason)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
           [machine, pn, shiftOf(b.start, shifts, timezone), b.start, b.end, it.quantity, std?.cycleSeconds ?? null, std?.cavities ?? null,
-            std && !std.sameMachine ? std.machine : null, it.note || null, u.id, breakMin, it.breakStart ?? null, it.breakEnd ?? null, otherMin || null, otherMin ? it.otherStopReason : null]);
+            std && !std.sameMachine ? std.machine : null, it.note || null, u.id, breakMin, it.breakStart ?? null, it.breakEnd ?? null, otherMin || null, otherMin ? otherReason : null]);
         ids.push(row!.id);
       } catch (e) {
         errors.push({ machine: it.machine, pn: it.pn, erro: e instanceof AppError ? e.message : 'Não foi possível salvar.' });
