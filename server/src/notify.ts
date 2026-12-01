@@ -1,6 +1,7 @@
 import type { NotificationType } from '../../shared/constants.js';
 import { q, type Db } from './db.js';
 import { emailEnabled } from './mailer.js';
+import { getConfig } from './settings.js';
 import { kickPush } from './push.js';
 import type { RealtimeEvent } from './realtime.js';
 
@@ -29,7 +30,7 @@ export async function notify(db: Db, events: RealtimeEvent[], n: NotifyInput) {
     [ids, n.type, n.title, n.body ?? null, n.issueId ?? null, n.dedupeKey ?? null, n.workOrderId ?? null],
     db,
   );
-  if (rows.length && emailEnabled()) {
+  if (rows.length && emailEnabled() && (await getConfig(db)).email.types.includes(n.type)) {
     await q(
       // users without e-mail only get the in-app notification
     `INSERT INTO notification_deliveries (notification_id, channel, status)

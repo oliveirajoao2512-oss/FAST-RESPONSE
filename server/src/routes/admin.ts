@@ -10,7 +10,7 @@ import { audit } from '../audit.js';
 import { bandwidthNow } from '../bandwidth.js';
 import { hashPassword, requireUser, revokeUserSessions } from '../auth.js';
 import { one, pool, q } from '../db.js';
-import { emailEnabled } from '../mailer.js';
+import { emailEnabled, emailProvider, sendEmail } from '../mailer.js';
 import { storage } from '../storage.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { publish } from '../realtime.js';
@@ -124,7 +124,22 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get('/api/admin/settings', async (req) => {
     const u = requireUser(req);
     if (!can.manageSettings(u) && !can.viewAudit(u)) throw forbidden();
-    return { config: await getConfig(), defaults: DEFAULT_CONFIG, emailEnabled: emailEnabled(), storage: storage.name };
+    return { config: await getConfig(), defaults: DEFAULT_CONFIG, emailEnabled: emailEnabled(), emailProvider: emailProvider(), storage: storage.name };
+  });
+
+  /** the administrator checks the e-mail setup by sending one to their own address */
+  app.post('/api/admin/email-teste', async (req) => {
+    const u = requireUser(req);
+    if (!can.manageSettings(u)) throw forbidden();
+    if (!emailEnabled()) throw badRequest('O e-mail ainda não está configurado no servidor (BREVO_API_KEY e EMAIL_FROM no Render).');
+    const me = await one<{ email: string | null }>('SELECT email FROM users WHERE id = $1', [u.id]);
+    if (!me?.email) throw badRequest('Seu usuário não tem e-mail cadastrado. Cadastre em Administração → Usuários.');
+    try {
+      await sendEmail(me.email, '[Fast Response] E-mail de teste', 'Se você recebeu esta mensagem, os avisos por e-mail do Fast Response estão funcionando.');
+    } catch (e: any) {
+      throw badRequest(`Não foi possível enviar: ${String(e?.message ?? e).slice(0, 300)}`);
+    }
+    return { sentTo: me.email };
   });
 
   app.get('/api/admin/banda', async (req) => {

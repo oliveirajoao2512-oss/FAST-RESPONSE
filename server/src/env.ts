@@ -48,4 +48,10 @@ export const env = {
     pass: process.env.SMTP_PASS ?? '',
     from: process.env.SMTP_FROM ?? 'Fast Response <fastresponse@localhost>',
   },
+  /** e-mail by HTTPS (Brevo): Render's free plan blocks the SMTP ports (João, 01/12/2026) */
+  brevo: {
+    apiKey: process.env.BREVO_API_KEY ?? '',
+    from: process.env.EMAIL_FROM ?? '',
+    fromName: process.env.EMAIL_FROM_NAME ?? 'Fast Response',
+  },
 };

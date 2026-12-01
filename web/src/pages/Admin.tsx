@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { pnKey } from '@shared/partNumbers';
 import { shiftRanges, shiftSchedule, WEEKDAY_NAMES, type Shift } from '@shared/shifts';
 import { toolMatches } from '@shared/tools';
+import { EMAIL_NOTIFICATION_OPTIONS } from '@shared/config';
 import { ASSET_TYPE_LABELS, ASSET_TYPES, PRIORITIES, PRIORITY_LABELS, ORDER_ONLY_ROLES, ROLE_LABELS, ROLES } from '@shared/constants';
 import { FormError } from '../components/actions';
 import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Select, Spinner, Textarea } from '../components/ui';
@@ -303,8 +304,24 @@ export function SettingsPage() {
           {b('escalation.notifyManagersOnCriticalSafety', 'Avisar gestores imediatamente em segurança crítica')}
         </div>
         {n('escalation.managerAfterOverdueHours', 'Escalonar para gestores após (horas de atraso)')}
-        <div className="text-sm text-gray-600 sm:col-span-2">E-mail: {q.data.emailEnabled ? <span className="font-medium text-emerald-700">SMTP configurado — notificações também vão por e-mail.</span> : <span className="font-medium text-amber-700">SMTP não configurado — apenas notificações no sistema. Veja a documentação de implantação.</span>}</div>
         <div className="text-sm text-gray-600 sm:col-span-2">Anexos armazenados em: <span className="font-medium text-gray-800">{q.data.storage}</span></div>
+      </Section>
+      <Section title="Avisos por e-mail">
+        <div className="text-sm text-gray-600 sm:col-span-2">
+          {q.data.emailEnabled
+            ? <span className="font-medium text-emerald-700">E-mail ligado ({q.data.emailProvider === 'brevo' ? 'Brevo' : 'SMTP'}): os avisos marcados abaixo também vão para o e-mail cadastrado de cada pessoa.</span>
+            : <span className="font-medium text-amber-700">E-mail ainda não ligado no servidor: os avisos ficam só no sistema e no celular. Para ligar, coloque BREVO_API_KEY e EMAIL_FROM no Render.</span>}
+          <span className="mt-1 block text-xs text-gray-500">Só recebe quem tem e-mail no cadastro (Administração → Usuários).</span>
+        </div>
+        <div className="space-y-2 sm:col-span-2">
+          {EMAIL_NOTIFICATION_OPTIONS.map((o) => (
+            <label key={o.type} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4 accent-brand-600" disabled={!editable} checked={cfg.email.types.includes(o.type)}
+                onChange={(e) => set('email.types', e.target.checked ? [...cfg.email.types, o.type] : cfg.email.types.filter((x: string) => x !== o.type))} />{o.label}
+            </label>
+          ))}
+        </div>
+        {editable && <div className="sm:col-span-2"><EmailTestButton disabled={!q.data.emailEnabled} /></div>}
       </Section>
       <Section title="Pontuação do ranking">
         {n('scoring.base.simples', 'Pontos base — simples')}
@@ -320,6 +337,18 @@ export function SettingsPage() {
         {n('scoring.minIssuesForChampion', 'Mínimo de validadas para campeão')}
       </Section>
     </div>
+  );
+}
+
+function EmailTestButton({ disabled }: { disabled: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button size="sm" disabled={disabled} loading={busy} onClick={async () => {
+      setBusy(true);
+      try { const r = await post<{ sentTo: string }>('/api/admin/email-teste', {}); toast('ok', `E-mail de teste enviado para ${r.sentTo}`); }
+      catch (e) { toast('error', errorMessage(e)); } finally { setBusy(false); }
+    }}>Enviar e-mail de teste para mim</Button>
   );
 }
 

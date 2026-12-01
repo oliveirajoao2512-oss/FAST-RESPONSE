@@ -55,6 +55,8 @@ export interface AppConfig {
     /** Machine running and still nobody accepted: warn the gestores and the plant managers after N minutes (0 = off). */
     runningManagerMinutes: number;
   };
+  /** which notifications also go by e-mail (João, 01/12/2026: e-mail instead of WhatsApp for the escalation) */
+  email: { types: string[] };
   complexity: {
     /** Number of mandatory steps from which the issue is "moderada". */
     moderateMinSteps: number;
@@ -117,6 +119,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     runningRemindMinutes: 60,
     runningManagerMinutes: 240,
   },
+  email: { types: ['os_cobranca', 'escalonamento', 'seguranca_critica', 'atrasada'] },
   complexity: { moderateMinSteps: 2, complexMinSteps: 5 },
   recurrence: { windowDays: 90 },
   scoring: {
@@ -131,6 +134,19 @@ export const DEFAULT_CONFIG: AppConfig = {
     minIssuesForChampion: 3,
   },
 };
+
+/** the notifications that can also go by e-mail, as the administrator sees them in Configurações */
+export const EMAIL_NOTIFICATION_OPTIONS: { type: string; label: string }[] = [
+  { type: 'os_cobranca', label: 'Cobrança de OS/OA sem aceite (equipe, líderes, gestores e Plant Manager)' },
+  { type: 'os_aberta', label: 'OS/OA nova aberta' },
+  { type: 'escalonamento', label: 'Pendência atrasada escalonada para gestores' },
+  { type: 'atrasada', label: 'Pendência atrasada' },
+  { type: 'seguranca_critica', label: 'Segurança crítica' },
+  { type: 'prazo_proximo', label: 'Prazo de pendência perto de vencer' },
+  { type: 'atribuida', label: 'Pendência atribuída' },
+  { type: 'validacao_solicitada', label: 'Validação solicitada' },
+  { type: 'os_finalizada', label: 'OS/OA finalizada' },
+];
 
 /** Deep-merges a stored partial config over the defaults. */
 export function mergeConfig(stored: unknown): AppConfig {
