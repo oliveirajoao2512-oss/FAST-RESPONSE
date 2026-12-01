@@ -179,3 +179,28 @@ export const TOOL_DELAY_REASONS = [
   'Outro motivo operacional',
 ];
 export const AFTER_SETUP_STOPS = ['Falta de M.O', 'Falta de Embalagem', 'Refeição', 'Manutenção', 'Falta de componente'];
+
+/**
+ * How long the line's pieces take and when they are done (João, 01/12/2026: "o tempo que levará para concluir as
+ * peças"): planned quantity ÷ (pieces per hour × 0,82), walked over the line's shifts from its start, each shift giving
+ * its productive hours. `at` in minutes from the day's midnight; null when the shifts do not give enough hours.
+ */
+export function lineFinish(
+  l: ProgramLine & { hours: number[]; plannedQty: number[]; cycleSeconds?: number | null; cavities?: number | null },
+  starts: DayStarts = DEFAULT_STARTS,
+): { needHours: number; at: number | null } | null {
+  const ph = piecesPerHour(l.cycleSeconds, l.cavities);
+  const qty = l.plannedQty.reduce((a, b) => a + (b || 0), 0);
+  if (!ph || qty <= 0 || !l.shifts.length) return null;
+  let need = qty / (ph * PCP_EFFICIENCY);
+  const needHours = Math.round(need * 10) / 10;
+  const begin = lineStart(l, starts);
+  for (const t of [...l.shifts].sort()) {
+    const from = Math.max(starts[t - 1], begin), to = t === 1 ? starts[1] : t === 2 ? starts[2] : starts[0] + 1440;
+    const h = l.hours[t - 1] || 0;
+    if (to <= from || h <= 0) continue;
+    if (need <= h) return { needHours, at: Math.round(from + (need / h) * (to - from)) };
+    need -= h;
+  }
+  return { needHours, at: null };
+}

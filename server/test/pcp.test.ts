@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { activeLines, lineStart, mountedAfter, priorityFromNote, setupNeeds, shiftQty, timeToMin } from '../../shared/pcp.js';
+import { activeLines, lineFinish, lineStart, mountedAfter, priorityFromNote, setupNeeds, shiftQty, timeToMin } from '../../shared/pcp.js';
 import { one, q } from '../src/db.js';
 import { roundPlan } from '../src/routes/productionRound.js';
 import { setSetupFetcher } from '../src/services/setups.js';
@@ -40,6 +40,15 @@ describe('regras do planejamento', () => {
       { machine: '3', pn: 'C', fromPn: 'A', shift: 1, at: 360 },
       { machine: '15', pn: 'D', fromPn: 'B', shift: 2, at: 840 },
     ]);
+  });
+
+  it('previsão de término: quantidade ÷ (peças/h × 82%) pelos turnos da linha', () => {
+    // 60 pç/h × 0,82 = 49,2 pç/h; 344,4 pç = 7 h → T1 inteiro (7 h produtivas em 8 h) termina às 14:00
+    expect(lineFinish(line('10', 'A', [1]))).toEqual({ needHours: 7, at: 840 });
+    // metade da quantidade, começando às 11h: 3,5 h de 3 h disponíveis no T1 (11-14 com 3 h) e o resto no T2
+    const l = { ...line('10', 'B', [1, 2], { startTime: '11:00' }), hours: [3, 7, 0], plannedQty: [172.2, 0, 0], qtyManual: true };
+    expect(lineFinish(l)).toEqual({ needHours: 3.5, at: 840 + Math.round((0.5 / 7) * 480) });
+    expect(lineFinish({ ...l, plannedQty: [1000, 0, 0] })?.at).toBeNull();
   });
 
   it('"começa às": dois setups na mesma máquina no mesmo dia (11h e 21h)', () => {
@@ -129,7 +138,7 @@ describe('planejamento diário e setup', () => {
     const d2 = d1.plus({ days: 7 }).toISODate()!; // a Wednesday; the day before has no program, so it starts from `date`
     const X = '10001077701', Y = '10001077702';
     const items = [
-      line('3', X, [1, 2], { startTime: '11:00' }), line('3', Y, [2], { startTime: '15:00' }), line('3', X, [2, 3], { startTime: '21:00' }),
+      line('3', X, [1, 2], { startTime: '11:00', dueAt: DateTime.fromISO(`${d2}T16:00`, { zone: ZONE }).toISO() }), line('3', Y, [2], { startTime: '15:00' }), line('3', X, [2, 3], { startTime: '21:00' }),
       line('20', '10001059901', [1, 2, 3]),
     ];
     const pub = await admin.post(`/api/pcp/programa/publicar?date=${d2}`, { items });
@@ -156,6 +165,8 @@ describe('planejamento diário e setup', () => {
     };
     expect(await pnAt(10)).toEqual([]);
     expect(await pnAt(11)).toEqual([X]);
+    const due = (await roundPlan(DateTime.fromISO(d2, { zone: ZONE }).startOf('day').plus({ hours: 12 }), ZONE, shifts)).rows.find((x) => x.machine === '3')!.dueAt;
+    expect(DateTime.fromISO(due!).setZone(ZONE).toFormat('HH:mm')).toBe('16:00');
     expect(await pnAt(16)).toEqual([Y]);
     expect(await pnAt(22)).toEqual([X]);
     await q(`UPDATE setups SET status = 'cancelado' WHERE plan_date = $1`, [d2]);

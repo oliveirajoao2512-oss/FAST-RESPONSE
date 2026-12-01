@@ -598,6 +598,8 @@ interface RoundRow {
   machine: string; pn: string; source: 'plano' | 'setup'; op: string | null;
   setup: { status: string; startedAt: string; user: string | null } | null;
   cycleSeconds: number | null; cavities: number | null; perHour: number | null; entry: Entry | null;
+  /** horário de carregamento do PCP */
+  dueAt?: string | null;
   /** stops already registered on the machine in the hour (OS/OA with the machine stopped, setups) */
   stops?: { source: StopSource; ref: string; label: string; start: number; end: number }[];
   /** OS/OA in the hour with the machine running: they do not explain lost pieces */
@@ -833,6 +835,7 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
             {meta != null ? <span>meta da hora <b className="text-gray-800">{n0(meta)} pç</b></span> : <span className="text-amber-700">sem ciclo padrão</span>}
             {r.source === 'setup' && <span className="rounded bg-violet-100 px-1.5 text-xs font-semibold leading-5 text-violet-800">PN do último setup</span>}
             {r.coOf && <span className="rounded bg-sky-100 px-1.5 text-xs font-semibold leading-5 text-sky-800">co-produto de {r.coOf}</span>}
+            {r.dueAt && <span className="rounded bg-amber-100 px-1.5 text-xs font-semibold leading-5 text-amber-900" title="Horário de carregamento informado pelo PCP">carregar até {DateTime.fromISO(r.dueAt).setZone(tz()).toFormat(DateTime.fromISO(r.dueAt).setZone(tz()).hasSame(DateTime.now().setZone(tz()), 'day') ? 'HH:mm' : "dd/MM 'às' HH:mm")}</span>}
             {r.setup && r.setup.status !== 'Finalizado' && <span className="rounded bg-violet-100 px-1.5 text-xs font-semibold leading-5 text-violet-800">em setup desde {hm(r.setup.startedAt)}</span>}
           </div>
         </div>

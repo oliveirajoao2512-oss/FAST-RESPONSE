@@ -55,6 +55,8 @@ export interface RoundRow {
   machine: string; pn: string; source: 'plano' | 'setup'; op: string | null;
   setup: { status: string; startedAt: string; user: string | null } | null;
   cycleSeconds: number | null; cavities: number | null; perHour: number | null;
+  /** horário de carregamento: when the PCP needs the pieces ready */
+  dueAt?: string | null;
 }
 
 /** the machines expected to run in the hour [start, end), with their PN */
@@ -68,7 +70,7 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
 
   // a line with "começa às" takes the machine at that time: the hour shows what runs at its start
   const all = plan
-    ? await q<any>(`SELECT machine, pn, op, shifts, start_time AS "startTime", cycle_seconds::float AS cycle, cavities FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id])
+    ? await q<any>(`SELECT machine, pn, op, shifts, start_time AS "startTime", due_at, cycle_seconds::float AS cycle, cavities FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id])
     : [];
   const starts = dayStarts(shift.date, shifts, zone);
   const mid = DateTime.fromISO(shift.date, { zone }).startOf('day');
@@ -81,7 +83,7 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const code = codes.get(planMachineKey(it.machine));
     if (!code) continue;
     const list = byMachine.get(code) ?? [];
-    if (!list.some((r) => r.pn === it.pn)) list.push({ machine: code, pn: it.pn, source: 'plano', op: it.op, setup: null, cycleSeconds: it.cycle, cavities: it.cavities, perHour: null });
+    if (!list.some((r) => r.pn === it.pn)) list.push({ machine: code, pn: it.pn, source: 'plano', op: it.op, setup: null, cycleSeconds: it.cycle, cavities: it.cavities, perHour: null, dueAt: it.due_at ? new Date(it.due_at).toISOString() : null });
     byMachine.set(code, list);
   }
 

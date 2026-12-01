@@ -3,7 +3,7 @@ import { AlertTriangle, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, 
 import { DateTime } from 'luxon';
 import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_STARTS, lineStart, minToTime, shiftAtMin, piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type DayStarts, type SetupNeed } from '@shared/pcp';
+import { DEFAULT_STARTS, lineFinish, lineStart, minToTime, shiftAtMin, piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type DayStarts, type SetupNeed } from '@shared/pcp';
 import { Button, cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
 import { errorMessage, get, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
@@ -280,7 +280,7 @@ export function PcpPage() {
             </div>
           )}
 
-          <ProgramTable rows={sorted!} machines={d.machines} machineOrder={machineOrder} pnsOf={std.pnsOf} needOf={needOf} fitOf={fitOf} onRelease={release} busy={busy}
+          <ProgramTable date={date} starts={d.starts ?? DEFAULT_STARTS} rows={sorted!} machines={d.machines} machineOrder={machineOrder} pnsOf={std.pnsOf} needOf={needOf} fitOf={fitOf} onRelease={release} busy={busy}
             onChange={update} onRemove={(k) => edit(rows.filter((x) => x.key !== k))}
             onDuplicate={(row) => { const i = rows.findIndex((x) => x.key === row.key); const next = [...rows]; next.splice(i + 1, 0, { ...blank(row.machine), shifts: row.shifts, hours: row.hours, seq: row.seq ?? null }); edit(next); }} />
           {!rows.length && <Empty>Sem linhas. Use "+ Linha" ou copie o dia anterior.</Empty>}
@@ -327,8 +327,8 @@ function StartCard({ icon, title, text, onClick, disabled, busy, recommended }: 
 
 type Fit = { kind: 'outra'; others: string[] } | { kind: 'novo' };
 
-function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRelease, busy, onChange, onRemove, onDuplicate }: {
-  rows: Row[]; machines: string[]; machineOrder: Map<string, number>; pnsOf: (m: string) => string[]; needOf: (r: Row) => SetupNeed | undefined;
+function ProgramTable({ date, starts, rows, machines, machineOrder, pnsOf, needOf, fitOf, onRelease, busy, onChange, onRemove, onDuplicate }: {
+  date: string; starts: DayStarts; rows: Row[]; machines: string[]; machineOrder: Map<string, number>; pnsOf: (m: string) => string[]; needOf: (r: Row) => SetupNeed | undefined;
   fitOf: (r: Row) => Fit | null; onRelease: (r: Row) => void; busy: string | null;
   onChange: (key: string, p: Partial<Item>) => void; onRemove: (key: string) => void; onDuplicate: (r: Row) => void;
 }) {
@@ -336,11 +336,12 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRe
   return (
     <div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-gray-100">
       <datalist id="pcp-machines">{machines.map((m) => <option key={m} value={m} />)}<option value="MONT" /></datalist>
-      <table className="w-full min-w-[1120px] text-sm">
+      <table className="w-full min-w-[1280px] text-sm">
         <thead className="sticky top-0 z-10 bg-gray-50 text-left text-[11px] uppercase tracking-wide text-gray-500">
           <tr>
             <th className="px-2 py-2">Máquina</th><th className="px-2">Part number</th><th className="px-2 text-center">Turnos</th>
             <th className="px-2 text-right">Ciclo · cav</th><th className="px-2 text-center">Horas T1 · T2 · T3</th><th className="px-2 text-center">Quantidade T1 · T2 · T3</th>
+            <th className="px-2" title="Horário de carregamento: quando as peças precisam estar prontas. A produção vê no tablet.">Carregar até</th>
             <th className="px-2">OP</th><th className="px-2" title="Sequência de prioridade (1 = mais urgente), o número das colunas T1/T2/T3 da planilha">Seq.</th><th className="px-2">Prioridade</th><th className="px-2">Observação</th><th />
           </tr>
         </thead>
@@ -411,6 +412,7 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRe
                   </div>
                   <div className="mt-0.5 text-center text-[10px] text-gray-500">{r.qtyManual ? 'digitada' : 'pelo ciclo × horas × 82%'}</div>
                 </td>
+                <td className="px-2 py-1.5"><DueCell r={r} date={date} starts={starts} onChange={(p) => onChange(r.key, p)} /></td>
                 <td className="px-2 py-1.5"><Input value={r.op ?? ''} onChange={(e) => onChange(r.key, { op: e.target.value || null })} className="h-9 !px-1.5 !py-1 text-[13px] !w-[5.5rem]" aria-label="OP" /></td>
                 <td className="px-2 py-1.5">
                   <Input inputMode="numeric" value={r.seq ?? ''} title="Sequência de prioridade: 1 = mais urgente; 1 a 10 ficam em vermelho"
@@ -459,5 +461,28 @@ function ImportModal({ onClose, onLoaded }: { onClose: () => void; onLoaded: (it
         {error && <p className="text-red-700">{error}</p>}
       </div>
     </Modal>
+  );
+}
+
+/** horário de carregamento of a line, and when its pieces are predicted to be ready (late in red) */
+function DueCell({ r, date, starts, onChange }: { r: Row; date: string; starts: DayStarts; onChange: (p: Partial<Item>) => void }) {
+  const z = tz();
+  const fin = lineFinish(r, starts);
+  const finAt = fin?.at != null ? DateTime.fromISO(date, { zone: z }).startOf('day').plus({ minutes: fin.at }) : null;
+  const due = r.dueAt ? DateTime.fromISO(r.dueAt).setZone(z) : null;
+  const late = !!(due && fin && (finAt ? finAt > due : true));
+  const fmt = (x: DateTime) => x.toFormat(x.toISODate() === date ? 'HH:mm' : "dd/MM HH:mm");
+  return (
+    <div className="w-[10.5rem]">
+      <input type="datetime-local" value={due ? due.toFormat("yyyy-MM-dd'T'HH:mm") : ''} aria-label="Carregar até"
+        onChange={(e) => onChange({ dueAt: e.target.value ? DateTime.fromISO(e.target.value, { zone: z }).toISO() : null })}
+        className={cx('h-9 w-full rounded-lg border-gray-200 px-1.5 py-1 text-[12px] tabular', due && 'font-semibold', late && 'text-red-700 ring-1 ring-red-300')} />
+      {fin && (
+        <div className={cx('mt-0.5 text-[10px]', late ? 'font-semibold text-red-700' : 'text-gray-500')}
+          title="Quantidade ÷ (peças por hora × 82%), contando as horas dos turnos marcados a partir do início da linha">
+          {finAt ? `pronto ~${fmt(finAt)}` : 'não fecha nos turnos'} · {n1(fin.needHours)} h{late ? ' · atrasa' : ''}
+        </div>
+      )}
+    </div>
   );
 }
