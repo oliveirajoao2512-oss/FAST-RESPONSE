@@ -1,8 +1,10 @@
 import { DateTime } from 'luxon';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mountedAfter, priorityFromNote, setupNeeds, shiftQty } from '../../shared/pcp.js';
-import { q } from '../src/db.js';
+import { activeLines, lineStart, mountedAfter, priorityFromNote, setupNeeds, shiftQty, timeToMin } from '../../shared/pcp.js';
+import { one, q } from '../src/db.js';
+import { roundPlan } from '../src/routes/productionRound.js';
 import { setSetupFetcher } from '../src/services/setups.js';
+import { getConfig } from '../src/settings.js';
 import { Client, createUser, setup } from './helpers.js';
 
 const ZONE = 'America/Sao_Paulo';
@@ -35,9 +37,25 @@ describe('regras do planejamento', () => {
       line('22', 'Y', [1]),                   // sem informação do dia anterior: não dá para saber
     ], before, machines);
     expect(needs).toEqual([
-      { machine: '3', pn: 'C', fromPn: 'A', shift: 1 },
-      { machine: '15', pn: 'D', fromPn: 'B', shift: 2 },
+      { machine: '3', pn: 'C', fromPn: 'A', shift: 1, at: 360 },
+      { machine: '15', pn: 'D', fromPn: 'B', shift: 2, at: 840 },
     ]);
+  });
+
+  it('"começa às": dois setups na mesma máquina no mesmo dia (11h e 21h)', () => {
+    const ls = [line('10', 'A', [1]), line('10', 'B', [1, 2], { startTime: '11:00' }), line('10', 'C', [2, 3], { startTime: '21:00' })];
+    expect(setupNeeds(ls, new Map([['10', ['A']]]), new Set(['10']))).toEqual([
+      { machine: '10', pn: 'B', fromPn: 'A', shift: 1, at: 660 },
+      { machine: '10', pn: 'C', fromPn: 'B', shift: 2, at: 1260 },
+    ]);
+    const at = (h: number) => activeLines(ls, h * 60, h * 60 + 60).map((l) => l.pn);
+    expect([at(6), at(10), at(11), at(14), at(20), at(21), at(22), at(29)]).toEqual([['A'], ['A'], ['B'], ['B'], ['B'], ['C'], ['C'], ['C']]);
+    expect(mountedAfter(ls).get('10')).toEqual(['C']);
+    // depois da meia-noite (3º turno) e sábado com outro horário de turno
+    expect(timeToMin('02:30')).toBe(1590);
+    expect(lineStart(line('10', 'D', [3], { startTime: '02:30' }))).toBe(1590);
+    expect(setupNeeds([line('10', 'A', [1]), line('10', 'B', [1, 2], { startTime: '09:00' })], new Map([['10', ['A']]]), new Set(['10']), [360, 660, 960]))
+      .toEqual([{ machine: '10', pn: 'B', fromPn: 'A', shift: 1, at: 540 }]);
   });
 });
 
@@ -105,6 +123,42 @@ describe('planejamento diário e setup', () => {
     expect((await admin.post(`/api/pcp/programa/publicar?date=${date}`, { items: again })).body.setups).toMatchObject({ created: 0, cancelled: 1 });
     expect((await q(`SELECT status FROM setups WHERE machine = '3'`))[0]).toMatchObject({ status: 'cancelado' });
     await admin.post(`/api/pcp/programa/publicar?date=${date}`, { items });
+  });
+
+  it('"começa às": setups no horário certo, o mesmo PN duas vezes no dia e a rodada mostra o PN da hora', async () => {
+    const d2 = d1.plus({ days: 7 }).toISODate()!; // a Wednesday; the day before has no program, so it starts from `date`
+    const X = '10001077701', Y = '10001077702';
+    const items = [
+      line('3', X, [1, 2], { startTime: '11:00' }), line('3', Y, [2], { startTime: '15:00' }), line('3', X, [2, 3], { startTime: '21:00' }),
+      line('20', '10001059901', [1, 2, 3]),
+    ];
+    const pub = await admin.post(`/api/pcp/programa/publicar?date=${d2}`, { items });
+    expect(pub.status).toBe(200);
+    expect(pub.body.setups).toMatchObject({ created: 3, total: 3 });
+    const rows = await q<any>(`SELECT pn, from_pn, planned_shift, planned_at FROM setups WHERE plan_date = $1 AND status <> 'cancelado' ORDER BY planned_at`, [d2]);
+    expect(rows.map((r) => [r.pn, r.from_pn, r.planned_shift, DateTime.fromJSDate(r.planned_at).setZone(ZONE).toFormat('HH:mm')])).toEqual([
+      [X, '10001099999', 1, '11:00'], [Y, X, 2, '15:00'], [X, Y, 2, '21:00'],
+    ]);
+    expect((await admin.get(`/api/pcp/programa?date=${d2}`)).body.items[0].startTime).toBe('11:00');
+    // publishing again keeps all three (two of them with the same PN)
+    expect((await admin.post(`/api/pcp/programa/publicar?date=${d2}`, { items })).body.setups).toMatchObject({ created: 0, kept: 3, cancelled: 0 });
+    // moving the last change to 22h keeps the setup and moves its time
+    items[2] = line('3', X, [3], { startTime: '22:00' });
+    expect((await admin.post(`/api/pcp/programa/publicar?date=${d2}`, { items })).body.setups).toMatchObject({ created: 0, kept: 3 });
+    const last = await one<any>(`SELECT planned_at FROM setups WHERE plan_date = $1 AND status <> 'cancelado' ORDER BY planned_at DESC LIMIT 1`, [d2]);
+    expect(DateTime.fromJSDate(last.planned_at).setZone(ZONE).toFormat('HH:mm')).toBe('22:00');
+
+    // the hour round of that day (the endpoint only goes up to now, so the plan is read directly)
+    const { shifts } = await getConfig();
+    const pnAt = async (h: number) => {
+      const end = DateTime.fromISO(d2, { zone: ZONE }).startOf('day').plus({ hours: h + 1 });
+      return (await roundPlan(end, ZONE, shifts)).rows.filter((x) => x.machine === '3').map((x) => x.pn);
+    };
+    expect(await pnAt(10)).toEqual([]);
+    expect(await pnAt(11)).toEqual([X]);
+    expect(await pnAt(16)).toEqual([Y]);
+    expect(await pnAt(22)).toEqual([X]);
+    await q(`UPDATE setups SET status = 'cancelado' WHERE plan_date = $1`, [d2]);
   });
 
   it('setup: inicia, checklist e motivo acima de 2h30, aguarda e libera a produção', async () => {

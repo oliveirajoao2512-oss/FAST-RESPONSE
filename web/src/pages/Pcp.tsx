@@ -3,7 +3,7 @@ import { AlertTriangle, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, 
 import { DateTime } from 'luxon';
 import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
-import { piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type SetupNeed } from '@shared/pcp';
+import { DEFAULT_STARTS, lineStart, minToTime, shiftAtMin, piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type DayStarts, type SetupNeed } from '@shared/pcp';
 import { Button, cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
 import { errorMessage, get, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
@@ -17,10 +17,10 @@ import { tz } from '../lib/format';
 
 interface Item {
   machine: string; pn: string; op: string | null; shifts: number[]; hours: number[]; operators: number[]; plannedQty: number[];
-  qtyManual: boolean; cycleSeconds: number | null; cavities: number; priority: number; seq?: number | null; dueAt: string | null; note: string | null;
+  qtyManual: boolean; cycleSeconds: number | null; cavities: number; priority: number; seq?: number | null; dueAt: string | null; startTime?: string | null; note: string | null;
 }
 interface Program {
-  date: string; weekday: number; defaultHours: number[];
+  date: string; weekday: number; defaultHours: number[]; starts?: DayStarts;
   program: { updatedAt: string; publishedAt: string | null; changed: boolean; updatedBy: string; publishedBy: string | null } | null;
   items: Item[];
   previous: { date: string; source: 'programa' | 'planilha'; mounted: Record<string, string[]> } | null;
@@ -78,8 +78,8 @@ export function PcpPage() {
   const machineOrder = useMemo(() => new Map((d?.machines ?? []).map((m, i) => [mk(m), i])), [d?.machines]);
   const needs: SetupNeed[] = useMemo(() => {
     if (!rows || !d?.previous) return [];
-    return setupNeeds(rows, new Map(Object.entries(d.previous.mounted).map(([k, v]) => [mk(k), v])), new Set(d.machines.map(mk)));
-  }, [rows, d?.previous, d?.machines]);
+    return setupNeeds(rows, new Map(Object.entries(d.previous.mounted).map(([k, v]) => [mk(k), v])), new Set(d.machines.map(mk)), d.starts);
+  }, [rows, d?.previous, d?.machines, d?.starts]);
   /** carga máquina of a running line on one of the plant's machines */
   const fitOf = (row: Row) => (row.pn && row.shifts.length && machineOrder.has(mk(row.machine)) ? std.fit(row.machine, row.pn) : null);
   const outOfLoad = (rows ?? []).filter((x) => fitOf(x)?.kind === 'outra');
@@ -93,7 +93,18 @@ export function PcpPage() {
     } catch (e) { setMsg({ ok: false, text: errorMessage(e) }); }
     setBusy(null);
   };
-  const needOf = (row: Row) => needs.find((n) => mk(n.machine) === mk(row.machine) && n.pn.split(' / ').includes(row.pn.toUpperCase()));
+  // the change this line brings in (a machine and PN may change twice in a day: the one at the line's start)
+  const needOf = (row: Row) => {
+    const mine = needs.filter((n) => mk(n.machine) === mk(row.machine) && n.pn.split(' / ').includes(row.pn.toUpperCase()));
+    return mine.find((n) => n.at === lineStart(row, d?.starts)) ?? (mine.length === 1 ? mine[0] : undefined);
+  };
+  const goTo = (to: string) => {
+    if (to === date) return;
+    if (dirty && !window.confirm('Há alterações não salvas neste dia. Trocar de dia e perder as alterações?')) return;
+    setDirty(false); setRows(null); setMsg(null); setDate(to);
+  };
+  const today = DateTime.now().setZone(tz()).toISODate()!;
+  const tomorrow = DateTime.now().setZone(tz()).plus({ days: 1 }).toISODate()!;
 
   const go = (days: number) => {
     if (dirty && !window.confirm('Há alterações não salvas neste dia. Trocar de dia e perder as alterações?')) return;
@@ -111,7 +122,15 @@ export function PcpPage() {
         if (s) it = { ...it, cycleSeconds: s.cycleSeconds, cavities: s.cavities };
       }
       if (patch.shifts) it.hours = [0, 1, 2].map((i) => (it.shifts.includes(i + 1) ? (it.hours[i] || d.defaultHours[i] || 7) : 0));
-      if (!it.qtyManual || patch.shifts) {
+      // "começa às": the shift it starts in only has the hours left until that shift ends
+      if (patch.startTime !== undefined) {
+        const st = d.starts ?? DEFAULT_STARTS;
+        const s0 = lineStart(it, st), t = shiftAtMin(s0, st);
+        const end = t === 1 ? st[1] : t === 2 ? st[2] : st[0] + 1440;
+        if (!it.shifts.includes(t)) it.shifts = [...it.shifts, t].sort();
+        it.hours = it.hours.map((h, i) => (i === t - 1 ? (patch.startTime ? Math.min(d.defaultHours[i] || 7, Math.round(((end - s0) / 60) * 10) / 10) : d.defaultHours[i] || 7) : h));
+      }
+      if (!it.qtyManual || patch.shifts || patch.startTime !== undefined) {
         const auto = it.hours.map((h, i) => (it.shifts.includes(i + 1) ? shiftQty(it.cycleSeconds, it.cavities, h) : 0));
         it.plannedQty = it.qtyManual ? it.plannedQty.map((v, i) => (it.shifts.includes(i + 1) ? v || auto[i] : 0)) : auto;
       }
@@ -178,6 +197,12 @@ export function PcpPage() {
               className="border-0 bg-transparent p-0 text-center text-base font-semibold focus:ring-0" />
           </label>
           <button onClick={() => go(1)} className="rounded-lg p-2 hover:bg-gray-100" aria-label="Próximo dia"><ChevronRight size={18} /></button>
+          <div className="ml-1 flex gap-1 border-l border-gray-200 pl-2">
+            {[[today, 'Hoje'], [tomorrow, 'Amanhã']].map(([v, label]) => (
+              <button key={v} type="button" onClick={() => goTo(v)} aria-pressed={date === v}
+                className={cx('rounded-lg px-3 py-1.5 text-sm font-semibold', date === v ? 'bg-brand-600 text-white' : 'text-gray-600 hover:bg-gray-100')}>{label}</button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -233,8 +258,8 @@ export function PcpPage() {
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><Wrench size={15} className="text-violet-700" />Trocas que vão para o Setup ao publicar</h3>
               <ul className="flex flex-wrap gap-2 text-xs">
                 {needs.map((n) => (
-                  <li key={n.machine + n.pn} className="rounded-lg bg-violet-50 px-2.5 py-1.5 text-violet-900 ring-1 ring-violet-200">
-                    <b>Máq. {n.machine}</b> · {n.shift}º turno · {n.fromPn} → <b>{n.pn}</b>
+                  <li key={`${n.machine}|${n.pn}|${n.at}`} className="rounded-lg bg-violet-50 px-2.5 py-1.5 text-violet-900 ring-1 ring-violet-200">
+                    <b>Máq. {n.machine}</b> · {minToTime(n.at)} ({n.shift}º turno) · {n.fromPn} → <b>{n.pn}</b>
                   </li>
                 ))}
               </ul>
@@ -335,7 +360,7 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRe
                 <td className="px-2 py-1.5">
                   <datalist id={`pns-${r.key}`}>{pnsOf(r.machine).map((p) => <option key={p} value={p} />)}</datalist>
                   <Input list={`pns-${r.key}`} value={r.pn} onChange={(e) => onChange(r.key, { pn: e.target.value.trim() })} className="h-9 !px-1.5 !py-1 text-[13px] !w-[8.6rem] font-mono" aria-label="Part number" />
-                  {need && <div className="mt-1 inline-flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-800 ring-1 ring-violet-200"><Wrench size={10} />setup no {need.shift}º turno · sai {need.fromPn}</div>}
+                  {need && <div className="mt-1 inline-flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-800 ring-1 ring-violet-200"><Wrench size={10} />setup às {minToTime(need.at)} · sai {need.fromPn}</div>}
                   {fit && (
                     <div className={cx('mt-1 flex max-w-[11rem] flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1', fit.kind === 'outra' ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-gray-50 text-gray-600 ring-gray-200')}>
                       {fit.kind === 'outra' ? <><AlertTriangle size={10} />roda em {fit.others.join(', ')}</> : 'PN sem carga máquina'}
@@ -356,6 +381,13 @@ function ProgramTable({ rows, machines, machineOrder, pnsOf, needOf, fitOf, onRe
                     })}
                   </div>
                   {!r.shifts.length && <div className="mt-0.5 text-center text-[10px] text-gray-400">parada</div>}
+                  {r.shifts.length > 0 && (
+                    <label className="mt-1 flex items-center justify-center gap-1 whitespace-nowrap text-[10px] text-gray-500" title="Deixe vazio para começar no início do primeiro turno marcado. Com horário, a linha assume a máquina nessa hora (ex.: setup às 11h e outro às 21h na mesma máquina).">
+                      começa às
+                      <input type="time" value={r.startTime ?? ''} onChange={(e) => onChange(r.key, { startTime: e.target.value || null })}
+                        className={cx('h-7 w-[6.5rem] rounded-md border-gray-200 px-1 py-0 text-[12px] tabular', r.startTime && 'font-semibold text-violet-800 ring-1 ring-violet-200')} aria-label="Começa às" />
+                    </label>
+                  )}
                 </td>
                 <td className="px-2 py-1.5 text-right">
                   <div className="flex justify-end gap-1">

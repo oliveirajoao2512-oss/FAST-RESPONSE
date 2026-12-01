@@ -41,6 +41,11 @@ export function shiftQty(cycleSeconds: number | null | undefined, cavities: numb
 
 export interface ProgramLine {
   machine: string; pn: string; shifts: number[];
+  /**
+   * "HH:MM" when the line starts inside the day (João, 01/12/2026: two setups on machine 10, at 11h and at 21h). From
+   * that time on it replaces the lines of the machine that started before it. Empty: it starts with its first shift.
+   */
+  startTime?: string | null;
 }
 
 export interface SetupNeed {
@@ -49,6 +54,56 @@ export interface SetupNeed {
   pn: string;
   fromPn: string | null;
   shift: number;
+  /** minutes from midnight of the program's day (past 1440 = the next morning, 3rd shift) */
+  at: number;
+}
+
+/** start of the 1st, 2nd and 3rd shifts of the day, in minutes from midnight */
+export type DayStarts = [number, number, number];
+export const DEFAULT_STARTS: DayStarts = [360, 840, 1320];
+export const START_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** "HH:MM" → minutes from midnight of the program's day (before the 1st shift = the next morning) */
+export function timeToMin(t: string, starts: DayStarts = DEFAULT_STARTS) {
+  const [h, m] = t.split(':').map(Number);
+  const v = h * 60 + m;
+  return v < starts[0] ? v + 1440 : v;
+}
+export function minToTime(v: number) {
+  const x = ((Math.round(v) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+}
+/** the shift (1, 2, 3) running at a minute of the day */
+export function shiftAtMin(v: number, starts: DayStarts = DEFAULT_STARTS) {
+  return v >= starts[0] && v < starts[1] ? 1 : v >= starts[1] && v < starts[2] ? 2 : 3;
+}
+/** when the line starts: its "começa às", else the start of its first shift */
+export function lineStart(l: ProgramLine, starts: DayStarts = DEFAULT_STARTS) {
+  if (l.startTime && START_TIME_RE.test(l.startTime)) return timeToMin(l.startTime, starts);
+  const first = Math.min(...(l.shifts.length ? l.shifts : [1]));
+  return starts[first - 1];
+}
+/**
+ * Lines of one machine running in [a, b): the shift of `a` is one of theirs (or the one their "começa às" falls in),
+ * they started before `b`, and no line with a later "começa às" took the machine by `a`.
+ */
+export function activeLines<T extends ProgramLine>(ls: T[], a: number, b: number, starts: DayStarts = DEFAULT_STARTS): T[] {
+  const t = shiftAtMin(a, starts);
+  return ls.filter((l) => {
+    const s = lineStart(l, starts);
+    const own = l.shifts.includes(t) || (!!l.startTime && shiftAtMin(s, starts) === t && s < b);
+    if (!own || s >= b) return false;
+    return !ls.some((o) => o !== l && o.startTime && lineStart(o, starts) > s && lineStart(o, starts) <= a && (o.shifts.includes(t) || shiftAtMin(lineStart(o, starts), starts) === t));
+  });
+}
+/** the moments a machine may change what it runs: the shift starts it uses and the "começa às" of its lines */
+function changePoints(ls: ProgramLine[], starts: DayStarts) {
+  const pts = new Set<number>();
+  for (const l of ls) {
+    for (const t of l.shifts) pts.add(starts[t - 1]);
+    if (l.startTime && START_TIME_RE.test(l.startTime)) pts.add(lineStart(l, starts));
+  }
+  return [...pts].sort((x, y) => x - y);
 }
 
 const key = (m: string) => m.trim().toUpperCase().replace(/\s+/g, '');
@@ -60,7 +115,7 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) 
  * a shift whose PNs are not all already mounted needs a setup before it starts. A machine with nothing known before
  * gets no setup (we cannot tell what is mounted). Only codes in `machines` (the plant's machines) are considered.
  */
-export function setupNeeds(lines: ProgramLine[], before: Map<string, string[]>, machines: Set<string>): SetupNeed[] {
+export function setupNeeds(lines: ProgramLine[], before: Map<string, string[]>, machines: Set<string>, starts: DayStarts = DEFAULT_STARTS): SetupNeed[] {
   const byMachine = new Map<string, ProgramLine[]>();
   for (const l of lines) {
     const k = key(l.machine);
@@ -70,12 +125,12 @@ export function setupNeeds(lines: ProgramLine[], before: Map<string, string[]>, 
   const out: SetupNeed[] = [];
   for (const [k, ls] of byMachine) {
     let mounted = before.get(k) ?? [];
-    for (const t of [1, 2, 3]) {
-      const pns = [...new Set(ls.filter((l) => l.shifts.includes(t)).map((l) => l.pn.toUpperCase()))];
+    for (const at of changePoints(ls, starts)) {
+      const pns = [...new Set(activeLines(ls, at, at + 1, starts).map((l) => l.pn.toUpperCase()))];
       if (!pns.length) continue;
       if (mounted.length && !pns.every((p) => mounted.includes(p))) {
         const incoming = pns.filter((p) => !mounted.includes(p));
-        out.push({ machine: ls[0].machine, pn: incoming.join(' / '), fromPn: mounted.join(' / '), shift: t });
+        out.push({ machine: ls[0].machine, pn: incoming.join(' / '), fromPn: mounted.join(' / '), shift: shiftAtMin(at, starts), at });
       }
       if (!same(pns, mounted)) mounted = pns;
     }
@@ -83,15 +138,15 @@ export function setupNeeds(lines: ProgramLine[], before: Map<string, string[]>, 
   return out;
 }
 
-/** what is mounted on each machine at the end of a program: PNs of its last shift run, else the PNs listed while stopped */
-export function mountedAfter(lines: ProgramLine[]): Map<string, string[]> {
+/** what is mounted on each machine at the end of a program: PNs of its last run, else the PNs listed while stopped */
+export function mountedAfter(lines: ProgramLine[], starts: DayStarts = DEFAULT_STARTS): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const byMachine = new Map<string, ProgramLine[]>();
   for (const l of lines) byMachine.set(key(l.machine), [...(byMachine.get(key(l.machine)) ?? []), l]);
   for (const [k, ls] of byMachine) {
     let pns: string[] = [];
-    for (const t of [3, 2, 1]) {
-      pns = [...new Set(ls.filter((l) => l.shifts.includes(t)).map((l) => l.pn.toUpperCase()))];
+    for (const at of changePoints(ls, starts).reverse()) {
+      pns = [...new Set(activeLines(ls, at, at + 1, starts).map((l) => l.pn.toUpperCase()))];
       if (pns.length) break;
     }
     if (!pns.length) pns = [...new Set(ls.map((l) => l.pn.toUpperCase()))];

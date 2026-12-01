@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
+import { activeLines } from '../../../shared/pcp.js';
 import { canEditStandards, canReportProduction, machineKey, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
 import { OFF_SHIFT, shiftOf, type Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
@@ -17,6 +18,7 @@ import { parse } from '../validation.js';
 import { coproductMap } from '../services/coproducts.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, validMachine } from './production.js';
+import { dayStarts } from './pcp.js';
 import { placeLists } from './workOrders.js';
 
 /**
@@ -64,9 +66,16 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
   const { maquina } = await placeLists(['maquina']);
   const codes = new Map(maquina.map((m) => [planMachineKey(m.code), m.code]));
 
-  const items = plan
-    ? await q<any>(`SELECT machine, pn, op, cycle_seconds::float AS cycle, cavities FROM production_plan_items WHERE plan_id = $1 AND $2 = ANY(shifts) ORDER BY id`, [plan.id, shift.index])
+  // a line with "começa às" takes the machine at that time: the hour shows what runs at its start
+  const all = plan
+    ? await q<any>(`SELECT machine, pn, op, shifts, start_time AS "startTime", cycle_seconds::float AS cycle, cavities FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id])
     : [];
+  const starts = dayStarts(shift.date, shifts, zone);
+  const mid = DateTime.fromISO(shift.date, { zone }).startOf('day');
+  const a = Math.round(start.diff(mid, 'minutes').minutes), b = Math.round(end.diff(mid, 'minutes').minutes);
+  const perMachine = new Map<string, any[]>();
+  for (const it of all) perMachine.set(planMachineKey(it.machine), [...(perMachine.get(planMachineKey(it.machine)) ?? []), it]);
+  const items = [...perMachine.values()].flatMap((ls) => activeLines(ls, a, b, starts));
   const byMachine = new Map<string, RoundRow[]>();
   for (const it of items) {
     const code = codes.get(planMachineKey(it.machine));
