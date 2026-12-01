@@ -18,7 +18,7 @@ import { parse } from '../validation.js';
 import { coproductMap } from '../services/coproducts.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, validMachine } from './production.js';
-import { dayStarts } from './pcp.js';
+import { atOfDay, dayStarts } from './pcp.js';
 import { placeLists } from './workOrders.js';
 
 /**
@@ -57,6 +57,9 @@ export interface RoundRow {
   cycleSeconds: number | null; cavities: number | null; perHour: number | null;
   /** horário de carregamento: when the PCP needs the pieces ready */
   dueAt?: string | null;
+  /** the plan as the leader sees it (João, 01/12/2026): priority sequence, "crítico", "começa às", the shift's quantity */
+  seq?: number | null; critical?: boolean; note?: string | null; startTime?: string | null;
+  plannedShift?: number | null; producedShift?: number;
 }
 
 /** the machines expected to run in the hour [start, end), with their PN */
@@ -70,7 +73,7 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
 
   // a line with "começa às" takes the machine at that time: the hour shows what runs at its start
   const all = plan
-    ? await q<any>(`SELECT machine, pn, op, shifts, start_time AS "startTime", due_at, cycle_seconds::float AS cycle, cavities FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id])
+    ? await q<any>(`SELECT machine, pn, op, shifts, start_time AS "startTime", due_at, cycle_seconds::float AS cycle, cavities, planned_qty::float8[] AS qty, priority, seq, note FROM production_plan_items WHERE plan_id = $1 ORDER BY id`, [plan.id])
     : [];
   const starts = dayStarts(shift.date, shifts, zone);
   const mid = DateTime.fromISO(shift.date, { zone }).startOf('day');
@@ -83,7 +86,8 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const code = codes.get(planMachineKey(it.machine));
     if (!code) continue;
     const list = byMachine.get(code) ?? [];
-    if (!list.some((r) => r.pn === it.pn)) list.push({ machine: code, pn: it.pn, source: 'plano', op: it.op, setup: null, cycleSeconds: it.cycle, cavities: it.cavities, perHour: null, dueAt: it.due_at ? new Date(it.due_at).toISOString() : null });
+    if (!list.some((r) => r.pn === it.pn)) list.push({ machine: code, pn: it.pn, source: 'plano', op: it.op, setup: null, cycleSeconds: it.cycle, cavities: it.cavities, perHour: null, dueAt: it.due_at ? new Date(it.due_at).toISOString() : null,
+      seq: it.seq ?? null, critical: !!it.priority, note: it.note ?? null, startTime: it.startTime ?? null, plannedShift: it.qty?.[shift.index - 1] ?? null, producedShift: 0 });
     byMachine.set(code, list);
   }
 
@@ -113,6 +117,15 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const std = await findStandard(r.machine, r.pn);
     if (std) { r.cycleSeconds = std.cycleSeconds; r.cavities = std.cavities; }
     r.perHour = r.cycleSeconds ? Math.round((3600 / r.cycleSeconds) * (r.cavities || 1) * 10) / 10 : null;
+  }
+  // what each machine + PN already made in this shift (the leader sees programado × feito)
+  if (rows.length) {
+    const from = atOfDay(shift.date, starts[shift.index - 1], zone);
+    const made = await q<{ machine: string; pn: string; qty: number }>(
+      `SELECT upper(replace(machine, ' ', '')) AS machine, pn, sum(quantity)::float AS qty FROM production_entries
+        WHERE shift = $1 AND period_start >= $2 AND period_start < $3 GROUP BY 1, 2`,
+      [shift.name, from.toJSDate(), from.plus({ hours: 12 }).toJSDate()]);
+    for (const r of rows) r.producedShift = made.find((m) => m.machine === machineKey(r.machine) && m.pn === r.pn)?.qty ?? 0;
   }
   return { start, end, shift, plan, rows, setupOk: snap ? snap.ok : null };
 }

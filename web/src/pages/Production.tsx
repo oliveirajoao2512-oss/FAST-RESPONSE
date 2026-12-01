@@ -600,6 +600,9 @@ interface RoundRow {
   cycleSeconds: number | null; cavities: number | null; perHour: number | null; entry: Entry | null;
   /** horário de carregamento do PCP */
   dueAt?: string | null;
+  /** the plan as the leader sees it: priority sequence (1 = most urgent), "crítico", "começa às", the shift's quantity */
+  seq?: number | null; critical?: boolean; note?: string | null; startTime?: string | null;
+  plannedShift?: number | null; producedShift?: number;
   /** stops already registered on the machine in the hour (OS/OA with the machine stopped, setups) */
   stops?: { source: StopSource; ref: string; label: string; start: number; end: number }[];
   /** OS/OA in the hour with the machine running: they do not explain lost pieces */
@@ -804,8 +807,19 @@ function HourPicker({ end, onPick }: { end: string; onPick: (iso: string) => voi
 
 /** one machine + PN: type the pieces, see the comparison, save, answer the reason, next */
 /** the machines of the hour as cards, like the panel: gray = still to report; green / amber / red = result */
+/** priority of a machine's lines: "crítico" first, then the PCP sequence (1 = most urgent), then no priority */
+const rankOf = (ls: RoundRow[]) => Math.min(...ls.map((r) => (r.critical ? 0 : 0.5) + (r.seq ?? 100)));
+const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
+
+/**
+ * The machines of the hour as cards, like the panel, carrying the PCP plan (João, 01/12/2026): the leader reports and
+ * also sees what is critical, the priority, the times ("começa às", "carregar até") and programado × feito in the shift.
+ */
 function MachineGrid({ rows, onPick }: { rows: RoundRow[]; onPick: (machine: string) => void }) {
-  const machines = [...new Set(rows.map((r) => r.machine))];
+  const [sort, setSort] = useState<'maquina' | 'prioridade'>(() => { try { return localStorage.getItem('fr.grid.sort') === 'prioridade' ? 'prioridade' : 'maquina'; } catch { return 'maquina'; } });
+  const pick = (v: 'maquina' | 'prioridade') => { setSort(v); try { localStorage.setItem('fr.grid.sort', v); } catch { /* ignore */ } };
+  let machines = [...new Set(rows.map((r) => r.machine))];
+  if (sort === 'prioridade') machines = [...machines].sort((a, b) => rankOf(rows.filter((r) => r.machine === a)) - rankOf(rows.filter((r) => r.machine === b)));
   const tone = (ls: RoundRow[]) => {
     if (ls.some((r) => !r.entry)) return ls.some((r) => r.entry) ? 'partial' : 'todo';
     return ls.some((r) => r.entry!.status === 'divergencia') ? 'divergencia' : ls.some((r) => r.entry!.status === 'justificada') ? 'justificada' : 'meta';
@@ -816,33 +830,72 @@ function MachineGrid({ rows, onPick }: { rows: RoundRow[]; onPick: (machine: str
   } as const;
   const label = { todo: 'Lançar', partial: 'Falta PN', meta: 'Na meta', justificada: 'Justificado', divergencia: 'Não justificado' } as const;
   const chip = { todo: 'bg-brand-600 text-white', partial: 'bg-brand-100 text-brand-800', meta: 'bg-emerald-600 text-white', justificada: 'bg-amber-500 text-white', divergencia: 'bg-red-600 text-white' } as const;
+  const own = rows.filter((r) => !r.coOf);
+  const planned = own.reduce((a, r) => a + (r.plannedShift ?? 0), 0);
+  const produced = own.reduce((a, r) => a + (r.producedShift ?? 0), 0);
+  const urgent = new Set(rows.filter((r) => r.critical || (r.seq != null && r.seq <= 10)).map((r) => r.machine)).size;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {machines.map((m) => {
-        const ls = rows.filter((r) => r.machine === m);
-        const t = tone(ls);
-        const meta = ls.reduce((a, r) => a + (r.cycleSeconds && !r.coOf ? (3600 / r.cycleSeconds) * (r.cavities ?? 1) : 0), 0);
-        const made = ls.filter((r) => r.entry && !r.coOf).reduce((a, r) => a + (r.entry!.quantity ?? 0), 0);
-        return (
-          <button key={m} type="button" onClick={() => onPick(m)} className={cx('flex min-h-[8.5rem] flex-col rounded-2xl p-3 text-left ring-2 transition', style[t])}>
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-3xl font-bold leading-none text-gray-900">{m}</span>
-              <span className={cx('rounded-full px-2 py-0.5 text-xs font-bold', chip[t])}>{label[t]}</span>
-            </div>
-            <div className="mt-2 space-y-0.5">
-              {ls.map((r) => (
-                <div key={r.pn} className="flex items-center gap-1 truncate font-mono text-xs text-gray-600">
-                  {r.entry ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-gray-300" />}{r.pn}
-                </div>
-              ))}
-            </div>
-            <div className="mt-auto pt-2 text-sm text-gray-600">
-              {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.round(meta)}` : ''} pç</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.round(meta)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
-              {ls.some((r) => r.setup && r.setup.status !== 'Finalizado') && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-semibold text-violet-800">em setup</span>}
-            </div>
-          </button>
-        );
-      })}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700">
+        <span><b className="tabular text-gray-900">{machines.length}</b> máquinas no plano</span>
+        {urgent > 0 && <span className="font-semibold text-red-700">{urgent} com prioridade</span>}
+        {planned > 0 && <span>turno: <b className="tabular text-gray-900">{nf(produced)}</b> de {nf(planned)} pç programadas</span>}
+        <div className="ml-auto flex overflow-hidden rounded-lg border border-gray-300 text-xs font-semibold">
+          {(['maquina', 'prioridade'] as const).map((v) => (
+            <button key={v} type="button" onClick={() => pick(v)} className={cx('px-3 py-1.5', sort === v ? 'bg-gray-900 text-white' : 'bg-white text-gray-700')}>
+              {v === 'maquina' ? 'Por máquina' : 'Por prioridade'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {machines.map((m) => {
+          const ls = rows.filter((r) => r.machine === m);
+          const t = tone(ls);
+          const meta = ls.reduce((a, r) => a + (r.cycleSeconds && !r.coOf ? (3600 / r.cycleSeconds) * (r.cavities ?? 1) : 0), 0);
+          const made = ls.filter((r) => r.entry && !r.coOf).reduce((a, r) => a + (r.entry!.quantity ?? 0), 0);
+          const urgentCard = ls.some((r) => r.critical || (r.seq != null && r.seq <= 10));
+          return (
+            <button key={m} type="button" onClick={() => onPick(m)} className={cx('flex min-h-[8.5rem] flex-col rounded-2xl p-3 text-left ring-2 transition', style[t], urgentCard && t === 'todo' && 'ring-red-300')}>
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-3xl font-bold leading-none text-gray-900">{m}</span>
+                <span className={cx('rounded-full px-2 py-0.5 text-xs font-bold', chip[t])}>{label[t]}</span>
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {ls.map((r) => {
+                  const pct = r.plannedShift ? Math.min(100, ((r.producedShift ?? 0) / r.plannedShift) * 100) : 0;
+                  return (
+                    <div key={r.pn} className="min-w-0">
+                      <div className="flex items-center gap-1 font-mono text-xs text-gray-600">
+                        {r.entry ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-gray-300" />}
+                        <span className="truncate">{r.pn}</span>
+                        {r.critical && <span className="shrink-0 rounded bg-red-600 px-1 font-sans text-[10px] font-bold text-white">CRÍTICO</span>}
+                        {r.seq != null && <span className={cx('shrink-0 rounded px-1 font-sans text-[10px] font-bold', r.seq <= 10 ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-700')} title="Prioridade do PCP (1 = mais urgente)">#{r.seq}</span>}
+                      </div>
+                      {!r.coOf && r.plannedShift ? (
+                        <div className="mt-0.5 pl-[1.125rem]">
+                          <div className="flex justify-between text-[11px] text-gray-500"><span>turno</span><span className="tabular"><b className="text-gray-800">{nf(r.producedShift ?? 0)}</b> / {nf(r.plannedShift)}</span></div>
+                          <div className="h-1 overflow-hidden rounded-full bg-gray-200"><div className="h-full bg-brand-500" style={{ width: `${pct}%` }} /></div>
+                        </div>
+                      ) : null}
+                      {(r.startTime || r.dueAt) && (
+                        <div className="mt-0.5 flex flex-wrap gap-1 pl-[1.125rem] text-[10px] font-semibold">
+                          {r.startTime && <span className="rounded bg-sky-100 px-1 text-sky-800">começa {r.startTime}</span>}
+                          {r.dueAt && <span className="rounded bg-orange-100 px-1 text-orange-800">carregar até {hm(r.dueAt)}</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-auto pt-2 text-sm text-gray-600">
+                {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.round(meta)}` : ''} pç na hora</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.round(meta)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
+                {ls.some((r) => r.setup && r.setup.status !== 'Finalizado') && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-semibold text-violet-800">em setup</span>}
+              </div>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
