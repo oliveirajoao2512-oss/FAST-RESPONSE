@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
-import { AFTER_SETUP_STOPS, canProgram, matchSetup, SETUP_STATE_LABEL, type SetupState, canRunSetup, SETUP_CHECKLIST, SETUP_TARGET_MIN, TOOL_DELAY_REASONS } from '../../../shared/pcp.js';
+import { AFTER_SETUP_STOPS, canProgram, canSeeSetupDashboard, matchSetup, SETUP_STATE_LABEL, type SetupState, canRunSetup, SETUP_CHECKLIST, SETUP_TARGET_MIN, TOOL_DELAY_REASONS } from '../../../shared/pcp.js';
 import { machineKey } from '../../../shared/production.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -29,6 +29,12 @@ async function setupGuard(u: SessionUser) {
   const slug = await slugOf(u);
   if (!canRunSetup(u, slug, (await getConfig()).pcp.released)) throw forbidden('O setup é da equipe de setup e da liderança de Produção (por enquanto só o administrador).');
   return slug;
+}
+/** the dashboard and its Excel: the setup team, or whoever sees Desempenho de setup in Indicadores */
+async function dashGuard(u: SessionUser) {
+  const slug = await slugOf(u);
+  const cfg = await getConfig();
+  if (!canRunSetup(u, slug, cfg.pcp.released) && !canSeeSetupDashboard(u, slug, !!cfg.pcp.setupDashboard)) throw forbidden('O desempenho de setup ainda não foi liberado para o seu perfil.');
 }
 
 const SETUP_SQL = `SELECT s.id, s.machine, s.pn, s.from_pn AS "fromPn", s.status, s.source, to_char(s.plan_date, 'YYYY-MM-DD') AS "planDate",
@@ -225,7 +231,7 @@ export async function setupRoutes(app: FastifyInstance) {
 
   app.get('/api/setup/historico', async (req) => {
     const u = requireUser(req);
-    await setupGuard(u);
+    await dashGuard(u);
     const { from, to, all, rows: list } = await periodRows(req);
     const timed = list.filter((s) => s.setupMin != null && s.setupMin > 0 && s.setupMin < 720);
     const byMachine = new Map<string, { machine: string; n: number; min: number; late: number }>();
@@ -251,7 +257,7 @@ export async function setupRoutes(app: FastifyInstance) {
 
   app.get('/api/setup/export.xlsx', async (req, reply) => {
     const u = requireUser(req);
-    await setupGuard(u);
+    await dashGuard(u);
     const { zone, to, rows } = await periodRows(req);
     const dt = (x: string | Date | null): OutCell => ({ v: x ? DateTime.fromJSDate(new Date(x)).setZone(zone).toFormat('dd/MM/yyyy HH:mm') : null });
     const head = ['Máquina', 'PN', 'PN que saiu', 'Origem', 'Status', 'Operador', 'Planejado para', 'Início da troca', 'Fim da troca', 'Produção iniciou',

@@ -24,6 +24,8 @@ export interface AppConfig {
   pcp: {
     /** the plant manager and the gestor of Produção program; the líderes of Produção also run setups */
     released: boolean;
+    /** Desempenho de setup in Indicadores for Processos and the Plant Manager (João, 01/12/2026: "por enquanto só pra mim") */
+    setupDashboard?: boolean;
   };
   workflow: {
     requireValidation: boolean;
@@ -96,7 +98,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     criticalSafetyHours: 4,
     dueSoonHours: 4,
   },
-  pcp: { released: false },
+  pcp: { released: false, setupDashboard: false },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,

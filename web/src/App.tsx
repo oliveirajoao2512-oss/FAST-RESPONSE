@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains } from '@shared/maintenance';
 import { canReportProduction } from '@shared/production';
-import { canProgram, canRunSetup } from '@shared/pcp';
+import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
 import { Layout, MaintainerLayout } from './components/Layout';
 import { Spinner } from './components/ui';
 import { useQualityAccess } from './lib/quality';
@@ -25,6 +25,7 @@ const OrdersAnalyticsPage = lazy(() => import('./pages/OrdersAnalytics').then((m
 const QualityPage = lazy(() => import('./pages/Quality').then((m) => ({ default: m.QualityPage })));
 const WorkOrdersPage = lazy(() => import('./pages/WorkOrders').then((m) => ({ default: m.WorkOrdersPage })));
 const osPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="manutencao" /></Suspense>;
+const SetupDashboardPage = lazy(() => import('./pages/Setup').then((m) => ({ default: m.SetupDashboardPage })));
 const PlantPanelPage = lazy(() => import('./pages/PlantPanel').then((m) => ({ default: m.PlantPanelPage })));
 const ProductionPage = lazy(() => import('./pages/Production').then((m) => ({ default: m.ProductionPage })));
 const PcpPage = lazy(() => import('./pages/Pcp').then((m) => ({ default: m.PcpPage })));
@@ -108,6 +109,7 @@ export function App() {
         {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
+        {canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) && <Route path="indicadores-setup" element={<Suspense fallback={<Spinner />}><SetupDashboardPage /></Suspense>} />}
         {canRunSetup(me, me.area?.slug, me.pcpReleased) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}
         <Route path="ranking" element={<RankingPage />} />
         {can.viewReports(me) && <Route path="relatorios" element={<ReportsPage />} />}

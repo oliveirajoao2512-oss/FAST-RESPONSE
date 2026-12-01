@@ -12,6 +12,9 @@
 export const canProgram = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
   a.role === 'admin' || (released && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
 /** who runs setups (start, finish, release production); the Setup profile always, even during the preview */
+/** Desempenho de setup (Indicadores): the administrator; once released, the Plant Manager and the Processos area */
+export const canSeeSetupDashboard = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
+  a.role === 'admin' || (released && (a.role === 'plant_manager' || areaSlug === 'processos'));
 export const canRunSetup = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
   a.role === 'admin' || a.role === 'setupista' || (released && (a.role === 'plant_manager' || ((a.role === 'gestor' || a.role === 'lider') && areaSlug === 'producao')));
 

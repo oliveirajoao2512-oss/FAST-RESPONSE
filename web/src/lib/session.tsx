@@ -17,6 +17,8 @@ export interface Me extends Actor {
   preview?: boolean;
   /** PCP e Setup released to the plant manager and Produção (setting pcp.released) */
   pcpReleased?: boolean;
+  /** Desempenho de setup released to Processos and the Plant Manager (setting pcp.setupDashboard) */
+  setupDashReleased?: boolean;
 }
 
 interface SessionValue {

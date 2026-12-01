@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, BarChart3, CalendarClock, CheckCircle2, ClipboardList, Download, History, Hourglass, MessageSquare, Play, Timer, Wrench, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Download, History, Hourglass, MessageSquare, Play, Timer, Wrench, X } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AFTER_SETUP_STOPS, SETUP_CHECKLIST, SETUP_STATE_LABEL, TOOL_DELAY_REASONS, type SetupState } from '@shared/pcp';
@@ -34,8 +34,21 @@ function useNow(ms = 30_000) {
   return now;
 }
 
+/** Indicadores → Desempenho de setup (João, 01/12/2026: moved from the Setup screen) */
+export function SetupDashboardPage() {
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-wide text-brand-700">Indicadores</p>
+        <h1 className="text-2xl font-bold">Desempenho de setup</h1>
+        <p className="text-sm text-gray-500">Tempos, ranking e motivos por máquina, PN e operador. Todos os blocos respondem aos filtros.</p>
+      </div>
+      <SetupDashboard />
+    </div>
+  );
+}
+
 export function SetupPage() {
-  const [tab, setTab] = useState<'quadro' | 'dash'>('quadro');
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -43,9 +56,8 @@ export function SetupPage() {
           <h1 className="flex items-center gap-2 text-2xl font-bold"><Wrench className="h-6 w-6 text-violet-700" />Setup</h1>
           <p className="text-sm text-gray-500">Inicie a troca e o cronômetro corre aqui. As trocas que o PCP programa ficam em "Setups do PCP".</p>
         </div>
-        <Segmented value={tab} onChange={setTab} options={[{ value: 'quadro', label: 'Setup do dia' }, { value: 'dash', label: <span className="inline-flex items-center gap-1"><BarChart3 size={14} />Desempenho</span> }]} />
       </div>
-      {tab === 'quadro' ? <BoardView /> : <SetupDashboard />}
+      <BoardView />
     </div>
   );
 }

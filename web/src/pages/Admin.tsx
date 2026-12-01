@@ -265,6 +265,7 @@ export function SettingsPage() {
       </Section>
       <Section title="PCP e Setup">
         <p className="text-sm text-gray-600 sm:col-span-2">Enquanto não estiver liberado, só o administrador usa o Planejamento diário e o Setup (o perfil Setup usa o quadro de Setup sempre).</p>
+        <div className="sm:col-span-2">{b('pcp.setupDashboard', 'Liberar o Desempenho de setup (Indicadores) para Processos e Plant Manager')}</div>
         <div className="sm:col-span-2">{b('pcp.released', 'Liberar: Plant Manager e gestor de Produção programam; líderes de Produção também fazem setup')}</div>
       </Section>
       <Section title="Fluxo e encerramento">

@@ -715,20 +715,24 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
   const d = round.data;
   const rows = d?.rows ?? [];
   const done = rows.filter((r) => r.entry).length;
-  // the current step: the one chosen, or the first machine still to report
-  const row = rows.find((r) => rowKey(r) === cur) ?? rows.find((r) => !r.entry) ?? null;
+  // João, 01/12/2026: the leader picks the machine on a grid (like the panel) and it opens to report; null = the grid
+  const row = cur ? rows.find((r) => rowKey(r) === cur) ?? null : null;
   const index = row ? rows.indexOf(row) : -1;
   const go = (hours: number) => { if (d) { setCur(null); setEnd(DateTime.fromISO(d.end, { zone: zone() }).plus({ hours }).toISO()); } };
+  // after a machine: its other PN still to report, else back to the grid
+  const sameMachine = row ? rows.filter((r) => r.machine === row.machine) : [];
   const next = () => {
-    const after = [...rows.slice(index + 1), ...rows.slice(0, index)].find((r) => !r.entry);
-    setCur(after ? rowKey(after) : '__fim__');
+    const other = sameMachine.find((r) => r !== row && !r.entry);
+    setCur(other ? rowKey(other) : null);
   };
-  const back = () => { if (index > 0) setCur(rowKey(rows[index - 1])); };
+  const open = (machine: string) => {
+    const own = rows.filter((r) => r.machine === machine);
+    setCur(rowKey(own.find((r) => !r.entry) ?? own[0]));
+  };
 
   if (round.isLoading) return <Spinner />;
   if (round.error) return <ErrorBox error={round.error} onRetry={() => round.refetch()} />;
   if (!d) return null;
-  const finished = cur === '__fim__' || !row;
   const counts = (s: CheckStatus) => rows.filter((r) => r.entry?.status === s).length;
   return (
     <section className="mx-auto max-w-2xl space-y-3">
@@ -760,23 +764,71 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
         </div>
       ) : rows.length === 0 ? (
         <Empty>Nenhuma máquina planejada para este turno.</Empty>
-      ) : finished ? (
-        <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-6 text-center">
+      ) : !row ? (
+        <>
           {done === rows.length
-            ? <p className="flex items-center justify-center gap-2 text-xl font-bold text-emerald-700"><CheckCircle2 className="h-6 w-6" />Hora completa</p>
-            : <p className="text-lg font-semibold text-amber-800">Faltam {rows.length - done} máquinas desta hora.</p>}
-          <p className="text-sm text-gray-600">{counts('meta')} na meta · {counts('justificada')} justificadas · {counts('divergencia')} com tempo não justificado</p>
-          {done < rows.length && <Button kind="primary" onClick={() => setCur(null)}>Continuar apontando</Button>}
-        </div>
+            ? <p className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 py-3 text-lg font-bold text-emerald-700"><CheckCircle2 className="h-6 w-6" />Hora completa · {counts('meta')} na meta · {counts('justificada')} justificadas · {counts('divergencia')} não justificadas</p>
+            : <p className="text-center text-sm text-gray-600">Toque na máquina para lançar a hora.</p>}
+          <MachineGrid rows={rows} onPick={open} />
+        </>
       ) : (
-        <Step key={rowKey(row) + d.end} r={row} round={d} position={index + 1} total={rows.length} onNext={next} onBack={index > 0 ? back : undefined} onSaved={() => setCur(rowKey(row))} />
+        <>
+          <Button onClick={() => setCur(null)} className="!py-3"><ChevronLeft className="h-5 w-5" />Todas as máquinas</Button>
+          <Step key={rowKey(row) + d.end} r={row} round={d} position={sameMachine.indexOf(row) + 1} total={sameMachine.length}
+            nextLabel={sameMachine.some((r) => r !== row && !r.entry) ? 'Próximo PN desta máquina' : 'Voltar às máquinas'}
+            onNext={next} onBack={sameMachine.indexOf(row) > 0 ? () => setCur(rowKey(sameMachine[sameMachine.indexOf(row) - 1])) : undefined} onSaved={() => setCur(rowKey(row))} />
+        </>
       )}
     </section>
   );
 }
 
 /** one machine + PN: type the pieces, see the comparison, save, answer the reason, next */
-function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: RoundRow; round: Round; position: number; total: number; onNext: () => void; onBack?: () => void; onSaved: () => void }) {
+/** the machines of the hour as cards, like the panel: gray = still to report; green / amber / red = result */
+function MachineGrid({ rows, onPick }: { rows: RoundRow[]; onPick: (machine: string) => void }) {
+  const machines = [...new Set(rows.map((r) => r.machine))];
+  const tone = (ls: RoundRow[]) => {
+    if (ls.some((r) => !r.entry)) return ls.some((r) => r.entry) ? 'partial' : 'todo';
+    return ls.some((r) => r.entry!.status === 'divergencia') ? 'divergencia' : ls.some((r) => r.entry!.status === 'justificada') ? 'justificada' : 'meta';
+  };
+  const style = {
+    todo: 'bg-white ring-gray-200 hover:ring-brand-400', partial: 'bg-white ring-brand-300 hover:ring-brand-500',
+    meta: 'bg-emerald-50 ring-emerald-300', justificada: 'bg-amber-50 ring-amber-300', divergencia: 'bg-red-50 ring-red-300',
+  } as const;
+  const label = { todo: 'Lançar', partial: 'Falta PN', meta: 'Na meta', justificada: 'Justificado', divergencia: 'Não justificado' } as const;
+  const chip = { todo: 'bg-brand-600 text-white', partial: 'bg-brand-100 text-brand-800', meta: 'bg-emerald-600 text-white', justificada: 'bg-amber-500 text-white', divergencia: 'bg-red-600 text-white' } as const;
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      {machines.map((m) => {
+        const ls = rows.filter((r) => r.machine === m);
+        const t = tone(ls);
+        const meta = ls.reduce((a, r) => a + (r.cycleSeconds && !r.coOf ? (3600 / r.cycleSeconds) * (r.cavities ?? 1) : 0), 0);
+        const made = ls.filter((r) => r.entry && !r.coOf).reduce((a, r) => a + (r.entry!.quantity ?? 0), 0);
+        return (
+          <button key={m} type="button" onClick={() => onPick(m)} className={cx('flex min-h-[8.5rem] flex-col rounded-2xl p-3 text-left ring-2 transition', style[t])}>
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-3xl font-bold leading-none text-gray-900">{m}</span>
+              <span className={cx('rounded-full px-2 py-0.5 text-xs font-bold', chip[t])}>{label[t]}</span>
+            </div>
+            <div className="mt-2 space-y-0.5">
+              {ls.map((r) => (
+                <div key={r.pn} className="flex items-center gap-1 truncate font-mono text-xs text-gray-600">
+                  {r.entry ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-gray-300" />}{r.pn}
+                </div>
+              ))}
+            </div>
+            <div className="mt-auto pt-2 text-sm text-gray-600">
+              {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.round(meta)}` : ''} pç</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.round(meta)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
+              {ls.some((r) => r.setup && r.setup.status !== 'Finalizado') && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-semibold text-violet-800">em setup</span>}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Step({ r, round, position, total, nextLabel = 'Próxima máquina', onNext, onBack, onSaved }: { r: RoundRow; round: Round; position: number; total: number; nextLabel?: string; onNext: () => void; onBack?: () => void; onSaved: () => void }) {
   const qc = useQueryClient();
   const [qty, setQty] = useState('');
   // meal by its times (it does not always start on the hour); one told in the previous hour comes filled in
@@ -924,11 +976,11 @@ function Step({ r, round, position, total, onNext, onBack, onSaved }: { r: Round
         {onBack && <Button onClick={onBack} aria-label="Máquina anterior" className="!px-3 !py-4"><ChevronLeft className="h-5 w-5" /></Button>}
         {e ? (
           <Button kind="primary" disabled={blocked} onClick={onNext} className="flex-1 !py-4 text-lg">
-            {blocked ? 'Informe o motivo para seguir' : <>Próxima máquina<ChevronRight className="h-5 w-5" /></>}
+            {blocked ? 'Informe o motivo para seguir' : <>{nextLabel}<ChevronRight className="h-5 w-5" /></>}
           </Button>
         ) : (
           <>
-            <Button onClick={onNext} className="!py-4">Pular</Button>
+            <Button onClick={onNext} className="!py-4">Voltar</Button>
             <Button kind="primary" disabled={qty === '' || (!!stop && !(stop.reason && Number(stop.min) > 0))} loading={save.isPending} onClick={() => save.mutate()} className="flex-1 !py-4 text-lg">
               <Save className="h-5 w-5" />Salvar e comparar
             </Button>

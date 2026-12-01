@@ -8,7 +8,7 @@ import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'reac
 import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains, type WoDomain } from '@shared/maintenance';
 import { canReportProduction, canSeeProductionPanel } from '@shared/production';
-import { canProgram, canRunSetup } from '@shared/pcp';
+import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
 import { get, post, qs } from '../lib/api';
 import { fmtShort } from '../lib/format';
 import { useMeta } from '../lib/meta';
@@ -406,6 +406,7 @@ function useNavGroups() {
     key: 'indicadores', label: 'Indicadores', icon: BarChart3, tabs: [
       ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }] : []),
       ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
+      ...(canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) ? [{ to: '/indicadores-setup', label: 'Desempenho de setup' }] : []),
       ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),
       { to: '/ranking', label: 'Ranking mensal' },
       ...(can.viewStatusBoard(me) ? [{ to: '/tela', label: 'Status da fábrica (TV)' }] : []),
