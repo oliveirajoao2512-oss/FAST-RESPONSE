@@ -194,6 +194,26 @@ describe('planejamento diário e setup', () => {
     expect(await estimateSetupMin('3')).toBe(180);
   });
 
+  it('setup do dia: iniciar pela máquina usa o setup do PCP, observação, filtros e Excel', async () => {
+    await q(`INSERT INTO setups (machine, pn, status, source, plan_date, planned_shift, planned_at, created_by)
+             VALUES ('15', '10001055501', 'programado', 'pcp', $1, 1, now(), (SELECT id FROM users LIMIT 1))`, [date]);
+    const prog = (await admin.get('/api/setup/quadro')).body.programmed.find((x: any) => x.machine === '15' && x.pn === '10001055501');
+    expect(prog).toBeTruthy();
+    {
+      const started = await admin.post('/api/setup', { machine: prog.machine, pn: prog.pn, operatorName: 'Edson' });
+      expect(started.body).toMatchObject({ id: prog.id, status: 'em_andamento', source: 'pcp', operatorName: 'Edson' });
+      expect((await admin.post(`/api/setup/${prog.id}/observacao`, { note: 'faltou garra' })).body.note).toBe('faltou garra');
+      const hist = (await admin.get(`/api/setup/historico?machine=${prog.machine}&status=em_andamento`)).body;
+      expect(hist.rows.map((r: any) => r.id)).toEqual([prog.id]);
+      expect(hist.filters.operators).toContain('Edson');
+      expect((await admin.get('/api/setup/historico?late=1')).body.rows.every((r: any) => r.setupMin > 150)).toBe(true);
+      await q(`UPDATE setups SET status = 'cancelado' WHERE id = $1`, [prog.id]);
+    }
+    const x = await admin.get('/api/setup/export.xlsx');
+    expect(x.status).toBe(200);
+    expect((await lider.get('/api/setup/export.xlsx')).status).toBe(403);
+  });
+
   it('carga máquina: libera um PN em outra máquina com o ciclo do PN', async () => {
     await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('20', '10001077701', 50, 2, 'manual')`);
     const r = await admin.post('/api/pcp/carga-maquina', { machine: '3', pn: '10001077701' });

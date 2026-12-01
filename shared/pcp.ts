@@ -204,3 +204,18 @@ export function lineFinish(
   }
   return { needHours, at: null };
 }
+
+/** filters of the setup dashboard (the old app's: machine, PN, operator, status, only above 2h30) */
+export interface SetupFilter { machine?: string; pn?: string; operator?: string; status?: string; late?: boolean }
+export function matchSetup(
+  s: { machine: string; pn: string; status: string; operatorName: string | null; responsible: string | null; setupMin: number | null; toolDelay?: boolean },
+  f: SetupFilter,
+) {
+  const k = (x: string) => x.trim().toUpperCase().replace(/\s+/g, '');
+  if (f.machine && k(s.machine) !== k(f.machine)) return false;
+  if (f.pn && !s.pn.toUpperCase().includes(f.pn.trim().toUpperCase())) return false;
+  if (f.operator && (s.operatorName ?? s.responsible ?? '') !== f.operator) return false;
+  if (f.status && s.status !== f.status) return false;
+  if (f.late && !((s.setupMin ?? 0) > SETUP_TARGET_MIN)) return false;
+  return true;
+}
