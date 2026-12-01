@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { shrinkAll } from '../lib/shrinkImage';
 import { CheckCircle2, Paperclip, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
@@ -133,7 +134,7 @@ export async function uploadFiles(issueId: string, files: FileList | File[], pur
   const fd = new FormData();
   fd.append('purpose', purpose);
   if (stepId) fd.append('stepId', stepId);
-  for (const f of Array.from(files)) fd.append('file', f, f.name);
+  for (const f of await shrinkAll(Array.from(files))) fd.append('file', f, f.name);
   return api('POST', `/api/issues/${issueId}/attachments`, fd);
 }
 

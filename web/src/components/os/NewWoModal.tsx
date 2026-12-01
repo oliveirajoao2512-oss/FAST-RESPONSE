@@ -10,12 +10,13 @@ import { Button, cx, ErrorBox, Field, Input, Select, Textarea } from '../ui';
 import { WoStatusBadge } from './parts';
 import { pnAccepted, PnInput, usePartNumbers } from './PnInput';
 import { ToolPicker } from './ToolPicker';
+import { shrinkAll } from '../../lib/shrinkImage';
 
 export async function uploadWoFiles(api: string, id: string, files: File[], purpose: 'abertura' | 'servico') {
   if (!files.length) return;
   const fd = new FormData();
   fd.append('purpose', purpose);
-  for (const f of files) fd.append('file', f, f.name);
+  for (const f of await shrinkAll(files)) fd.append('file', f, f.name);
   await request('POST', `${api}/${id}/attachments`, fd);
 }
 
