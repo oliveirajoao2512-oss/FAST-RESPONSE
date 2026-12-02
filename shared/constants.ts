@@ -123,6 +123,7 @@ export const NOTIFICATION_TYPES = [
   'os_cobranca',
   'os_cancelada',
   'producao_hora',
+  'producao_meta',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

@@ -20,6 +20,7 @@ import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, validMachine } from './production.js';
 import { atOfDay, dayStarts } from './pcp.js';
 import { placeLists } from './workOrders.js';
+import { warnClosedDeliveries } from './productionStaff.js';
 
 /**
  * "Rodada da hora" (João, 27/11/2026): when an hour closes, the system already knows which machines run which PN —
@@ -43,7 +44,7 @@ export function shiftOfHour(start: DateTime, shifts: Shift[], zone: string) {
   return { name, index, date: date.toISODate()! };
 }
 
-async function planFor(date: string, db: Db = pool) {
+export async function planFor(date: string, db: Db = pool) {
   return one<{ id: number; plan_date: string; uploaded_at: Date; uploaded_by: string; file_name: string | null; who: string }>(
     `SELECT p.id, to_char(p.plan_date, 'YYYY-MM-DD') AS plan_date, p.uploaded_at, p.uploaded_by, p.file_name, u.name AS who
        FROM production_plans p JOIN users u ON u.id = p.uploaded_by
@@ -165,9 +166,9 @@ export async function productionRoundRoutes(app: FastifyInstance) {
     await tx(async (db) => {
       const p = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, file_name, uploaded_by) VALUES ($1, $2, $3) RETURNING id`, [date, name.slice(0, 200), u.id], db);
       for (const i of mapped.filter((x) => x.code)) {
-        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq)
-                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [p!.id, i.code, i.pn, i.shifts, i.cycleSeconds, i.cavities, i.op, i.qty, i.note?.slice(0, 300) ?? null, i.priority, i.seq ?? null], db);
+        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq, operators)
+                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [p!.id, i.code, i.pn, i.shifts, i.cycleSeconds, i.cavities, i.op, i.qty, i.note?.slice(0, 300) ?? null, i.priority, i.seq ?? null, i.operators ?? null], db);
       }
       await audit(db, { actorId: u.id, action: 'producao.planejamento', entityType: 'production_plan', entityId: p!.id, data: { date, file: name, itens: mapped.length } });
     });
@@ -311,6 +312,11 @@ export async function productionRoundRoutes(app: FastifyInstance) {
       } catch (e) {
         errors.push({ machine: it.machine, pn: it.pn, erro: e instanceof AppError ? e.message : 'Não foi possível salvar.' });
       }
+    }
+    if (ids.length) {
+      // a critical PN that just closed the day's quantity warns the PCP (never fails the save)
+      const sh = shiftOfHour(DateTime.fromJSDate(b.start, { zone: timezone }), shifts, timezone);
+      if (sh) await warnClosedDeliveries(sh.date, [...new Set(b.items.map((i) => normalizePn(i.pn)!))]).catch((e) => req.log.error(e, 'aviso de entrega'));
     }
     if (ids.length) await audit(pool, { actorId: u.id, action: 'producao.rodada', entityType: 'production_entry', data: { inicio: b.start, fim: b.end, salvos: ids.length, erros: errors.length } });
     const rows = ids.length ? await q<any>(`${ENTRY_SQL} WHERE e.id = ANY($1::uuid[]) ORDER BY e.machine`, [ids]) : [];

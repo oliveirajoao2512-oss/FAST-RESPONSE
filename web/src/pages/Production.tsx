@@ -10,6 +10,7 @@ import { shiftOf } from '@shared/shifts';
 import { api, errorMessage, get, patch, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
 import { OeeDashboard } from './ProductionOee';
+import { HeadcountBar, StaffDeliveryCard, useStaff } from './ProductionStaff';
 import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Segmented, Select, Spinner } from '../components/ui';
 
 /**
@@ -97,6 +98,7 @@ export function ProductionPage() {
       {tab === 'oee' && <OeeDashboard machines={o.machines} />}
       {tab === 'planejamento' && (
         <>
+          <StaffDeliveryCard />
           <PlanningPanel />
           <StandardsSection o={o} />
         </>
@@ -718,6 +720,9 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
   const d = round.data;
   const rows = d?.rows ?? [];
   const done = rows.filter((r) => r.entry).length;
+  const staff = useStaff(d?.shift?.date, !!d?.shift);
+  const staffShift = d?.shift ? staff.data?.shifts[d.shift.index - 1] : undefined;
+  const uncovered = new Set((staffShift?.machines ?? []).filter((m) => !m.covered).map((m) => m.machine));
   // João, 01/12/2026: the leader picks the machine on a grid (like the panel) and it opens to report; null = the grid
   const row = cur ? rows.find((r) => rowKey(r) === cur) ?? null : null;
   const index = row ? rows.indexOf(row) : -1;
@@ -772,7 +777,8 @@ function TabletRound({ onNeedPlan }: { onNeedPlan: () => void }) {
           {done === rows.length
             ? <p className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 py-3 text-lg font-bold text-emerald-700"><CheckCircle2 className="h-6 w-6" />Hora completa · {counts('meta')} na meta · {counts('justificada')} justificadas · {counts('divergencia')} não justificadas</p>
             : <p className="text-center text-sm text-gray-600">Escolha o horário no topo e toque na máquina para lançar.</p>}
-          <MachineGrid rows={rows} onPick={open} />
+          {d.shift && staff.data && <HeadcountBar staff={staff.data} shift={d.shift.index} />}
+          <MachineGrid rows={rows} onPick={open} uncovered={uncovered} />
         </>
       ) : (
         <>
@@ -815,7 +821,7 @@ const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
  * The machines of the hour as cards, like the panel, carrying the PCP plan (João, 01/12/2026): the leader reports and
  * also sees what is critical, the priority, the times ("começa às", "carregar até") and programado × feito in the shift.
  */
-function MachineGrid({ rows, onPick }: { rows: RoundRow[]; onPick: (machine: string) => void }) {
+function MachineGrid({ rows, onPick, uncovered }: { rows: RoundRow[]; onPick: (machine: string) => void; uncovered?: Set<string> }) {
   const [sort, setSort] = useState<'maquina' | 'prioridade'>(() => { try { return localStorage.getItem('fr.grid.sort') === 'prioridade' ? 'prioridade' : 'maquina'; } catch { return 'maquina'; } });
   const pick = (v: 'maquina' | 'prioridade') => { setSort(v); try { localStorage.setItem('fr.grid.sort', v); } catch { /* ignore */ } };
   let machines = [...new Set(rows.map((r) => r.machine))];
@@ -891,6 +897,7 @@ function MachineGrid({ rows, onPick }: { rows: RoundRow[]; onPick: (machine: str
               <div className="mt-auto pt-2 text-sm text-gray-600">
                 {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.round(meta)}` : ''} pç na hora</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.round(meta)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
                 {ls.some((r) => r.setup && r.setup.status !== 'Finalizado') && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-semibold text-violet-800">em setup</span>}
+                {uncovered?.has(m) && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] font-semibold text-red-800" title="Pela prioridade do PCP e os operadores informados, esta máquina fica sem operador">sem operador</span>}
               </div>
             </button>
           );

@@ -252,3 +252,31 @@ export function oeeOf(t: OeeSum) {
     oee: t.goodMin / t.plannedMin,
   };
 }
+
+/** a machine of the shift with the operators (MOD) the plan asks for it */
+export interface StaffLine { machine: string; operators: number; seq: number | null; critical: boolean }
+
+/**
+ * Mão de obra do turno (João, 02/12/2026): the leader tells one number, the operators he has; the machines are covered
+ * in the PCP's order (crítico first, then priority #1, #2…, then the rest) until the operators run out. What is left
+ * is where the PCP decides to move people or to stop. Without a number told, nothing is marked as uncovered.
+ */
+export function staffCoverage(lines: StaffLine[], headcount: number | null) {
+  const order = [...lines].sort((a, b) => Number(b.critical) - Number(a.critical) || (a.seq ?? 999) - (b.seq ?? 999)
+    || a.machine.localeCompare(b.machine, 'pt-BR', { numeric: true }));
+  const needed = order.reduce((s, l) => s + l.operators, 0);
+  let left = headcount ?? Infinity;
+  const machines = order.map((l) => {
+    const covered = l.operators <= left + 1e-9;
+    // a machine that does not fit is skipped: the people left still go to the next ones that fit
+    if (covered) left -= l.operators;
+    return { ...l, covered };
+  });
+  return {
+    needed: Math.round(needed * 10) / 10,
+    headcount,
+    missing: headcount == null ? null : Math.max(0, Math.round((needed - headcount) * 10) / 10),
+    spare: headcount == null ? null : Math.max(0, Math.round((headcount - needed) * 10) / 10),
+    machines,
+  };
+}

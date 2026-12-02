@@ -273,9 +273,9 @@ export async function pcpRoutes(app: FastifyInstance) {
         const code = byPlanKey.get(planMachineKey(l.machine));
         if (!code) continue;
         inPlan++;
-        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq, start_time, due_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-          [plan!.id, code, l.pn, l.shifts, l.cycleSeconds ?? null, l.cavities, l.op ?? null, l.plannedQty, l.note ?? null, l.priority > 0, l.seq ?? null, l.startTime ?? null, l.dueAt ?? null], db);
+        await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq, start_time, due_at, operators)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+          [plan!.id, code, l.pn, l.shifts, l.cycleSeconds ?? null, l.cavities, l.op ?? null, l.plannedQty, l.note ?? null, l.priority > 0, l.seq ?? null, l.startTime ?? null, l.dueAt ?? null, l.operators ?? null], db);
       }
       await q(`UPDATE pcp_programs SET published_at = now(), published_by = $2, plan_id = $3, changed_since_publish = false WHERE id = $1`, [programId, u.id, plan!.id], db);
 
