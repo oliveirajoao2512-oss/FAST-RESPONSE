@@ -241,12 +241,14 @@ function ReportForm({ o, onSaved, onClose }: { o: Options; onSaved: (day: string
 function ConferenceView({ day, setDay, machines, options }: { day: string; setDay: (d: string) => void; machines: string[]; options: Options }) {
   const [machine, setMachine] = useState('');
   const [status, setStatus] = useState<'' | CheckStatus>('');
+  const [shift, setShift] = useState('');
   const query = useQuery<Conference>({
     queryKey: ['producao', 'conferencia', day, machine],
     queryFn: () => get(`/api/producao/conferencia${qs({ from: day, to: day, machine: machine || undefined })}`),
   });
   const d = query.data;
-  const list = d?.entries.filter((e) => !status || e.status === status) ?? [];
+  const list = d?.entries.filter((e) => (!status || e.status === status) && (!shift || (e.shift ?? 'Sem turno') === shift)) ?? [];
+  const shiftNames: string[] = [...options.shifts.map((x: { name: string }) => x.name), ...(d?.entries.some((e) => !e.shift) ? ['Sem turno'] : [])];
   return (
     <Card title="Conferência: produção × paradas registradas"
       actions={
@@ -273,8 +275,48 @@ function ConferenceView({ day, setDay, machines, options }: { day: string; setDa
               ...(d.totals.byStatus.sem_padrao ? [{ value: 'sem_padrao' as const, label: `Sem ciclo ${d.totals.byStatus.sem_padrao}` }] : []),
             ]} />
           )}
-          {list.length === 0 ? <Empty>Nenhum apontamento {status ? 'nesse filtro ' : ''}em {DateTime.fromISO(day).toFormat('dd/MM/yyyy')}.</Empty> : (
-            <ul className="space-y-3">{list.map((e) => <EntryCard key={e.id} e={e} options={options} />)}</ul>
+          {d.entries.length > 0 && (
+            <Segmented<string> value={shift} onChange={setShift} options={[{ value: '', label: 'Todos os turnos' }, ...shiftNames.map((n) => ({ value: n, label: `${n} ${d.entries.filter((e) => (e.shift ?? 'Sem turno') === n).length}` }))]} />
+          )}
+          {list.length === 0 ? <Empty>Nenhum apontamento {status || shift ? 'nesse filtro ' : ''}em {DateTime.fromISO(day).toFormat('dd/MM/yyyy')}.</Empty> : (
+            <div className="space-y-5">
+              {shiftNames.map((sn) => {
+                const ofShift = list.filter((e) => (e.shift ?? 'Sem turno') === sn);
+                if (!ofShift.length) return null;
+                const byMachine = new Map<string, Entry[]>();
+                for (const e of ofShift) byMachine.set(e.machine, [...(byMachine.get(e.machine) ?? []), e]);
+                const order = (m: string) => { const i = machines.findIndex((x) => x.toUpperCase().replace(/\s+/g, '') === m.toUpperCase().replace(/\s+/g, '')); return i < 0 ? 999 : i; };
+                const groups = [...byMachine.entries()].sort((a, b) => order(a[0]) - order(b[0]));
+                const qty = ofShift.reduce((a, e) => a + e.quantity, 0), exp = ofShift.reduce((a, e) => a + (e.expected ?? 0), 0);
+                return (
+                  <section key={sn}>
+                    <h3 className="mb-2 flex flex-wrap items-baseline gap-x-3 border-b border-gray-200 pb-1.5 text-base font-bold text-gray-900">
+                      {sn}<span className="text-sm font-normal text-gray-500">{groups.length} máquina(s) · {ofShift.length} apontamento(s) · produziu <b className="text-gray-800">{n0(qty)}</b> de {n0(exp)} pç</span>
+                    </h3>
+                    <div className="space-y-2">
+                      {groups.map(([m, es]) => {
+                        const q2 = es.reduce((a, e) => a + e.quantity, 0), e2 = es.reduce((a, e) => a + (e.expected ?? 0), 0);
+                        const bad = es.filter((e) => e.status === 'divergencia' && !e.reason).length;
+                        return (
+                          <details key={m} open={bad > 0} className={cx('rounded-xl border bg-white', bad ? 'border-red-300' : 'border-gray-200')}>
+                            <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+                              <span className="text-base font-bold text-gray-900">Máq. {m}</span>
+                              <span className="text-sm text-gray-500">{[...new Set(es.map((e) => e.pn))].join(' · ')}</span>
+                              <span className="text-sm text-gray-500">{es.length} hora(s)</span>
+                              <span className="ml-auto flex items-center gap-3 text-sm">
+                                <span className="tabular text-gray-700"><b className="text-gray-900">{n0(q2)}</b> / {n0(e2)} pç</span>
+                                {bad > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">{bad} sem justificativa</span>}
+                              </span>
+                            </summary>
+                            <ul className="space-y-2 border-t border-gray-100 p-3">{es.sort((a, b) => a.start.localeCompare(b.start)).map((e) => <EntryCard key={e.id} e={e} options={options} compact />)}</ul>
+                          </details>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
           )}
         </div>
       )}

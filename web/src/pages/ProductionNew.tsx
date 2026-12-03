@@ -35,6 +35,7 @@ const STOP_CODES = [
   { code: 6, name: 'Ajuste início de produção', oee: true },
   { code: 7, name: 'Try out', oee: false },
   { code: 8, name: 'Falta de mão de obra', oee: true },
+  { code: 9, name: 'Falta de matéria-prima', oee: true },
 ] as const;
 const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
 const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];
