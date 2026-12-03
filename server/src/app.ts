@@ -25,7 +25,7 @@ import { pcpRoutes } from './routes/pcp.js';
 import { setupRoutes } from './routes/setup.js';
 import { productionRoundRoutes } from './routes/productionRound.js';
 import { productionStaffRoutes } from './routes/productionStaff.js';
-import { productionTestRoutes } from './routes/productionTest.js';
+import { productionLaunchRoutes, productionTestRoutes } from './routes/productionTest.js';
 import { workOrderRoutes } from './routes/workOrders.js';
 
 /**
@@ -138,6 +138,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(productionPanelRoutes);
   await app.register(productionStaffRoutes);
   await app.register(productionTestRoutes);
+  await app.register(productionLaunchRoutes);
   await app.register(pcpRoutes);
   await app.register(setupRoutes);
 

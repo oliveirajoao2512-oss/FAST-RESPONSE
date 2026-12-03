@@ -142,7 +142,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
       const cavities = r.cavities ?? lateStd?.cavities ?? null;
       const c = checkProduction({
         start: +new Date(r.period_start), end: +new Date(r.period_end), quantity: r.quantity,
-        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: byMachine.get(machineKey(r.machine)) ?? [],
+        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: (byMachine.get(machineKey(r.machine)) ?? []).filter((s: StopInput) => !(r.ignored_stops ?? []).includes(s.ref)),
         otherStop: r.other_stop_minutes ? { minutes: r.other_stop_minutes, reason: r.other_stop_reason ?? 'Parada sem OS', ref: `informada-${r.id}` } : null,
       });
       return {

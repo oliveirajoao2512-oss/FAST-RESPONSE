@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, Clock, FlaskConical, Plus, Trash2, Users, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, Clock, Plus, Users, Wrench, X } from 'lucide-react';
 import { DateTime } from 'luxon';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Button, cx, Empty, ErrorBox, Input, Modal, Segmented, Spinner } from '../components/ui';
-import { get, qs } from '../lib/api';
+import { errorMessage, get, post, qs } from '../lib/api';
+import { useStaff } from './ProductionStaff';
 import { tz } from '../lib/format';
 
 /**
- * Novo apontamento — MODO TESTE (João, 03/12/2026). Reads the real plan, setups and OS/OA of the shift, but nothing the
- * leader types here reaches the database: entries live only in this browser (localStorage) until João approves the
- * flow. Screens: "Plano do turno" (what the leader must produce) and "Lançar" (hour → machine → good, scrap per letter,
+ * Novo apontamento (João, 03/12/2026; official the same afternoon). Reads the real plan, setups and OS/OA of the shift;
+ * each hour × machine is saved by POST /api/producao/lancamento into production_entries (Conferência, OEE and panels
+ * read it). Screens: "Plano do turno" (mirror of the PCP plan) and "Lançar" (hour → machine → good, scrap per letter,
  * stops). The hour closes when good + scrap + pieces lost in stops reach the meta; refeição comes out of the meta.
  */
 
@@ -24,6 +25,8 @@ interface ShiftData {
   machines: { code: string; key: string }[]; assemblies: { code: string; key: string }[];
   planLines: PlanLine[]; fullPlan: FullLine[]; hours: { start: string; rows: HourRow[] }[]; stops: Stop[];
   standards: { machine: string; pn: string; cycleSeconds: number; cavities: number }[];
+  entries: { id: string; machine: string; key: string; pn: string; start: string; good: number; scrap: Record<string, number>; stops: Record<string, number>; ignored: string[]; noProgram: boolean; origin: string }[];
+  told: { key: string; pn: string; cycle: number | null; cavities: number }[];
 }
 
 // ---------------------------------------------------------------- João's lists (03/12/2026)
@@ -44,10 +47,31 @@ const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['
 interface PnEntry { pn: string; good: string; scrap: Record<string, number> }
 interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string }
 interface Local { entries: Record<string, Entry>; told: Record<string, { pn: string; cycle: number; cav: number }>; crew: number | null }
-const storeKey = (date: string, shift: number) => `fr-apontamento-teste:${date}:${shift}`;
-function loadLocal(k: string): Local {
-  try { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) return { entries: {}, told: {}, crew: null, ...v }; } catch { /* sem armazenamento */ }
-  return { entries: {}, told: {}, crew: null };
+interface Actions {
+  launch: (code: string, start: string, e: Entry, lines: Line[]) => Promise<void>;
+  tell: (code: string, t: { pn: string; cycle: number; cav: number }) => void;
+  crew: (n: number) => Promise<void>;
+}
+
+/** what was launched in the shift, as the screens use it (one Entry per hour × machine) */
+function fromServer(d: ShiftData, extraTold: Local['told'], crew: number | null): Local {
+  const entries: Record<string, Entry> = {};
+  for (const x of d.entries) {
+    const h = d.hours.findIndex((hh) => +new Date(hh.start) === +new Date(x.start));
+    if (h < 0) continue;
+    const k = ekey(h, x.machine);
+    const cur = entries[k] ?? { pns: [], stops: Object.fromEntries(Object.entries(x.stops).map(([c, v]) => [Number(c), v])), ignored: x.ignored, noProgram: x.noProgram, at: x.start };
+    if (!x.noProgram) cur.pns.push({ pn: x.pn, good: String(x.good), scrap: x.scrap });
+    entries[k] = cur;
+  }
+  const told: Local['told'] = {};
+  for (const t of d.told) {
+    if (d.planLines.some((l) => mk(l.machine) === t.key)) continue;
+    const std = d.standards.find((s) => s.pn === t.pn && mk(s.machine) === t.key) ?? d.standards.find((s) => s.pn === t.pn);
+    const cycle = t.cycle ?? std?.cycleSeconds;
+    if (cycle) told[t.key] = { pn: t.pn, cycle, cav: t.cycle ? t.cavities : std?.cavities ?? 1 };
+  }
+  return { entries, told: { ...told, ...extraTold }, crew };
 }
 
 const mk = (s: string) => s.toUpperCase().replace(/\s+/g, '');
@@ -56,7 +80,7 @@ const hhmm = (iso: string) => DateTime.fromISO(iso).setZone(tz()).toFormat('HH:m
 const hourLabel = (iso: string) => { const d = DateTime.fromISO(iso).setZone(tz()); return `${d.toFormat('HH:mm')}–${d.plus({ hours: 1 }).toFormat('HH:mm')}`; };
 const ekey = (h: number, machine: string) => `${h}|${mk(machine)}`;
 
-interface Line { pn: string; perHour: number | null; critical: boolean; seq: number | null; told?: boolean }
+interface Line { pn: string; perHour: number | null; critical: boolean; seq: number | null; told?: boolean; cycle?: number; cav?: number }
 
 /** minutes of [a, b) covered by the union of the intervals */
 function coveredMin(list: { start: number; end: number }[], a: number, b: number) {
@@ -101,10 +125,22 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
   const [sel, setSel] = useState<{ date?: string; shift?: number }>({});
   const q = useQuery<ShiftData>({ queryKey: ['producao', 'teste', sel.date ?? '', sel.shift ?? 0], queryFn: () => get(`/api/producao/teste/turno${qs({ date: sel.date, shift: sel.shift })}`), refetchInterval: 300_000 });
   const d = q.data;
-  const k = d ? storeKey(d.date, d.shift.index) : '';
-  const [local, setLocal] = useState<Local>({ entries: {}, told: {}, crew: null });
-  useEffect(() => { if (k) setLocal(loadLocal(k)); }, [k]);
-  const save = (next: Local) => { setLocal(next); try { localStorage.setItem(k, JSON.stringify(next)); } catch { /* ignora */ } };
+  const staff = useStaff(d?.date, !!d);
+  const [extraTold, setExtraTold] = useState<Local['told']>({});
+  const crew = d ? staff.data?.shifts[d.shift.index - 1]?.headcount ?? null : null;
+  const local = useMemo(() => (d ? fromServer(d, extraTold, crew) : { entries: {}, told: {}, crew: null }), [d, extraTold, crew]);
+  const act: Actions = {
+    launch: async (code, start, e, lines) => {
+      await post('/api/producao/lancamento', {
+        machine: code, start, noProgram: e.noProgram, ignored: e.ignored,
+        stops: Object.fromEntries(Object.entries(e.stops).filter(([, v]) => Number(v) > 0)),
+        items: lines.map((l, i) => ({ pn: l.pn, good: Number(e.pns[i]?.good) || 0, scrap: e.pns[i]?.scrap ?? {}, cycleSeconds: l.told ? l.cycle : undefined, cavities: l.told ? l.cav : undefined })),
+      });
+      await q.refetch();
+    },
+    tell: (code, t) => setExtraTold((x) => ({ ...x, [mk(code)]: t })),
+    crew: async (n) => { await post('/api/producao/mao-de-obra', { date: d!.date, shift: d!.shift.index, operators: n }); await staff.refetch(); },
+  };
 
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
@@ -112,12 +148,6 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
 
   return (
     <div className={cx('space-y-4', !embedded && 'mx-auto max-w-6xl')}>
-      <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <FlaskConical className="mt-0.5 h-5 w-5 shrink-0" />
-        <div className="flex-1"><b>Modo teste.</b> O plano, os setups e as OS/OA são reais. O que você lançar aqui fica só neste navegador e não entra em nenhum número do sistema.</div>
-        <button className="shrink-0 font-medium underline" onClick={() => save({ entries: {}, told: {}, crew: null })}>Limpar testes</button>
-      </div>
-
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           {!embedded && <h1 className="text-2xl font-bold text-gray-900">Apontamento de produção</h1>}
@@ -142,14 +172,14 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
       </div>}
 
       {tab === 'plano'
-        ? <PlanView d={d} local={local} save={save} onLaunch={() => setTab('lancar')} />
-        : <LaunchView d={d} local={local} save={save} />}
+        ? <PlanView d={d} local={local} act={act} onLaunch={() => setTab('lancar')} />
+        : <LaunchView d={d} local={local} act={act} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Plano do turno
-function PlanView({ d, local, save, onLaunch }: { d: ShiftData; local: Local; save: (l: Local) => void; onLaunch: () => void }) {
+function PlanView({ d, local, act, onLaunch }: { d: ShiftData; local: Local; act: Actions; onLaunch: () => void }) {
   const [crew, setCrew] = useState('');
   const groups = useMemo(() => {
     const by = new Map<string, PlanLine[]>();
@@ -178,7 +208,7 @@ function PlanView({ d, local, save, onLaunch }: { d: ShiftData; local: Local; sa
               <button className="text-left" onClick={() => setCrew(String(local.crew))}>tem <b className="text-lg tabular-nums">{local.crew}</b>{local.crew < need ? <b className="ml-1 text-red-700">faltam {nf(need - local.crew)}</b> : <span className="ml-1 text-emerald-700">ok</span>}</button>
             ) : (
               <span className="flex items-center gap-1.5">tem <Input className="w-20" type="number" inputMode="numeric" min={0} value={crew} onChange={(e) => setCrew(e.target.value)} placeholder="?" aria-label="Operadores no turno" />
-                <Button size="sm" kind="primary" disabled={crew === ''} onClick={() => { save({ ...local, crew: Math.max(0, Number(crew)) }); setCrew(''); }}>Ok</Button></span>
+                <Button size="sm" kind="primary" disabled={crew === ''} onClick={async () => { await act.crew(Math.max(0, Number(crew))); setCrew(''); }}>Ok</Button></span>
             )}
           </div>
         </div>
@@ -212,7 +242,7 @@ function PcpMirror({ d, made }: { d: ShiftData; made: (machine: string, pn: stri
             <th className="px-2 py-2">Máquina</th><th className="px-2">Part number</th><th className="px-2 text-center">Turnos</th>
             <th className="px-2 text-right">Ciclo · cav</th><th className="px-2 text-center">Quantidade T1 · T2 · T3</th><th className="px-2 text-center">MOD T1 · T2 · T3</th>
             <th className="px-2">Carregar até</th><th className="px-2">OP</th><th className="px-2 text-center">Seq.</th><th className="px-2">Prioridade</th><th className="px-2">Observação</th>
-            <th className="px-2 text-right">Feito no {d.shift.index}º (teste)</th>
+            <th className="px-2 text-right">Feito no {d.shift.index}º turno</th>
           </tr>
         </thead>
         <tbody>
@@ -279,7 +309,7 @@ function ProgressMini({ done, total }: { done: number; total: number }) {
 }
 
 // ---------------------------------------------------------------- Lançar
-function LaunchView({ d, local, save }: { d: ShiftData; local: Local; save: (l: Local) => void }) {
+function LaunchView({ d, local, act }: { d: ShiftData; local: Local; act: Actions }) {
   const nowMs = +new Date(d.now);
   const currentIdx = d.hours.findIndex((h) => +new Date(h.start) <= nowMs && nowMs < +new Date(h.start) + 3600_000);
   const [hour, setHour] = useState(() => (currentIdx > 0 ? currentIdx - 1 : 0));
@@ -291,7 +321,7 @@ function LaunchView({ d, local, save }: { d: ShiftData; local: Local; save: (l: 
     const rows = h?.rows.filter((r) => mk(r.machine) === mk(code)) ?? [];
     if (rows.length) return rows.map((r) => ({ pn: r.pn, perHour: r.perHour, critical: r.critical, seq: r.seq }));
     const t = local.told[mk(code)];
-    return t ? [{ pn: t.pn, perHour: Math.round((3600 / t.cycle) * t.cav * 10) / 10, critical: false, seq: null, told: true }] : [];
+    return t ? [{ pn: t.pn, perHour: Math.round((3600 / t.cycle) * t.cav * 10) / 10, critical: false, seq: null, told: true, cycle: t.cycle, cav: t.cav }] : [];
   };
   const inPlan = d.machines.filter((m) => h?.rows.some((r) => mk(r.machine) === m.key));
   const others = [...d.machines.filter((m) => !inPlan.includes(m)), ...d.assemblies];
@@ -341,7 +371,7 @@ function LaunchView({ d, local, save }: { d: ShiftData; local: Local; save: (l: 
       )}
 
       {open && h && (
-        <EntrySheet key={`${hour}|${open}`} d={d} hourIdx={hour} code={open} lines={linesOf(open)} local={local} save={save}
+        <EntrySheet key={`${hour}|${open}`} d={d} hourIdx={hour} code={open} lines={linesOf(open)} local={local} act={act}
           isAssembly={d.assemblies.some((a) => a.code === open)} onClose={() => setOpen(null)} />
       )}
     </div>
@@ -372,15 +402,17 @@ function MachineCard({ code, lines, entry, stopMin, onClick }: { code: string; l
 }
 
 // ---------------------------------------------------------------- the entry sheet
-function EntrySheet({ d, hourIdx, code, lines: given, local, save, isAssembly, onClose }: {
-  d: ShiftData; hourIdx: number; code: string; lines: Line[]; local: Local; save: (l: Local) => void; isAssembly: boolean; onClose: () => void;
+function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, onClose }: {
+  d: ShiftData; hourIdx: number; code: string; lines: Line[]; local: Local; act: Actions; isAssembly: boolean; onClose: () => void;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const h = d.hours[hourIdx];
   const a = +new Date(h.start), b = a + 3600_000;
   const key = ekey(hourIdx, code);
   const saved = local.entries[key];
   const [lines, setLines] = useState<Line[]>(given);
-  const [e, setE] = useState<Entry>(() => saved ? structuredClone(saved) : { pns: given.map((l) => ({ pn: l.pn, good: '', scrap: {} })), stops: {}, ignored: [], noProgram: false, at: '' });
+  const [e, setE] = useState<Entry>(() => saved && (saved.noProgram || saved.pns.length) ? { ...structuredClone(saved), pns: given.map((l) => saved.pns.find((p) => p.pn === l.pn) ?? { pn: l.pn, good: '', scrap: {} }) } : { pns: given.map((l) => ({ pn: l.pn, good: '', scrap: {} })), stops: {}, ignored: [], noProgram: false, at: '' });
   const [picker, setPicker] = useState<number | null>(null);
   const defects = isAssembly ? DEFECTS_MONTAGEM : DEFECTS_SOPRO;
 
@@ -390,14 +422,17 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, save, isAssembly, o
   const bal = balance(lines, e, autoMin);
   const ready = lines.length > 0 && bal.every((x) => x.state === 'ok' || x.state === 'justificado') && !bal[0]?.overflow;
 
-  const finish = (entry: Entry) => { save({ ...local, entries: { ...local.entries, [key]: { ...entry, at: new Date().toISOString() } } }); onClose(); };
-  const remove = () => { const { [key]: _, ...rest } = local.entries; save({ ...local, entries: rest }); onClose(); };
+  const finish = async (entry: Entry) => {
+    setBusy(true); setErr(null);
+    try { await act.launch(code, h.start, entry, lines); onClose(); } catch (x) { setErr(errorMessage(x)); } finally { setBusy(false); }
+  };
+  const future = a + 3600_000 > Date.now() + 10 * 60_000;
   const setPn = (i: number, p: Partial<PnEntry>) => setE({ ...e, pns: e.pns.map((x, j) => (j === i ? { ...x, ...p } : x)) });
 
   if (!lines.length) {
     return <AskPn d={d} code={code} hourLabel={hourLabel(h.start)} onClose={onClose} onPick={(pn, cycle, cav) => {
-      save({ ...local, told: { ...local.told, [mk(code)]: { pn, cycle, cav } } });
-      const l = { pn, perHour: Math.round((3600 / cycle) * cav * 10) / 10, critical: false, seq: null, told: true };
+      act.tell(code, { pn, cycle, cav });
+      const l = { pn, perHour: Math.round((3600 / cycle) * cav * 10) / 10, critical: false, seq: null, told: true, cycle, cav };
       setLines([l]);
       setE({ ...e, pns: [{ pn, good: '', scrap: {} }] });
     }} />;
@@ -406,9 +441,10 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, save, isAssembly, o
   return (
     <Modal open wide onClose={onClose} title={<span className="flex flex-wrap items-center gap-2">Máquina {code} <span className="font-normal text-gray-500">· {hourLabel(h.start)}</span>{lines.length > 1 && <span className="rounded bg-gray-100 px-1.5 text-xs font-medium text-gray-600">{lines.length} PNs juntos</span>}</span>}
       footer={<>
-        {saved && <Button kind="ghost" className="mr-auto text-red-700" onClick={remove}><Trash2 className="h-4 w-4" />Apagar teste</Button>}
-        <Button onClick={() => finish({ ...e, noProgram: true })}><Ban className="h-4 w-4" />Sem programação nesta hora</Button>
-        <Button kind="primary" disabled={!ready} onClick={() => finish({ ...e, noProgram: false })}>Salvar hora (teste)</Button>
+        {err && <p className="mr-auto self-center text-sm font-medium text-red-700">{err}</p>}
+        {future && <p className="mr-auto self-center text-sm text-gray-500">Esta hora ainda não terminou.</p>}
+        <Button disabled={busy || future} onClick={() => finish({ ...e, noProgram: true })}><Ban className="h-4 w-4" />Sem programação nesta hora</Button>
+        <Button kind="primary" loading={busy} disabled={!ready || future} onClick={() => finish({ ...e, noProgram: false })}>{saved ? 'Salvar correção' : 'Salvar hora'}</Button>
       </>}>
       <div className="space-y-5">
         {/* the balance, always on top */}
