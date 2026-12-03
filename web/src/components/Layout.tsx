@@ -423,6 +423,7 @@ function useNavGroups() {
   const pcp: NavGroup = {
     key: 'pcp', label: 'PCP e Setup', icon: CalendarRange, tabs: [
       ...(canProgram(me, me.area?.slug, me.pcpReleased) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
+      ...(me.role === 'admin' ? [{ to: '/apontamento-novo', label: 'Apontamento novo (teste)' }] : []),
       ...(canRunSetup(me, me.area?.slug, me.pcpReleased) ? [{ to: '/setup', label: 'Setup' }] : []),
     ],
   };

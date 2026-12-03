@@ -1,0 +1,556 @@
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, Clock, FlaskConical, Plus, Trash2, Users, Wrench, X } from 'lucide-react';
+import { DateTime } from 'luxon';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Button, cx, Empty, ErrorBox, Input, Modal, Segmented, Spinner } from '../components/ui';
+import { get, qs } from '../lib/api';
+import { tz } from '../lib/format';
+
+/**
+ * Novo apontamento — MODO TESTE (João, 03/12/2026). Reads the real plan, setups and OS/OA of the shift, but nothing the
+ * leader types here reaches the database: entries live only in this browser (localStorage) until João approves the
+ * flow. Screens: "Plano do turno" (what the leader must produce) and "Lançar" (hour → machine → good, scrap per letter,
+ * stops). The hour closes when good + scrap + pieces lost in stops reach the meta; refeição comes out of the meta.
+ */
+
+// ---------------------------------------------------------------- data from the server
+interface PlanLine { machine: string; pn: string; qty: number | null; operators: number | null; critical: boolean; seq: number | null; note: string | null; startTime: string | null; dueAt: string | null; cycleSeconds: number | null; cavities: number | null }
+interface FullLine { machine: string; pn: string; shifts: number[]; startTime: string | null; dueAt: string | null; cycleSeconds: number | null; cavities: number; op: string | null; qty: (number | null)[]; operators: (number | null)[]; critical: boolean; seq: number | null; note: string | null }
+interface HourRow { machine: string; pn: string; source: string; cycleSeconds: number | null; cavities: number | null; perHour: number | null; critical: boolean; seq: number | null }
+interface Stop { machine: string; source: 'manutencao' | 'ajuste' | 'setup'; ref: string; label: string; start: number; end: number }
+interface ShiftData {
+  date: string; shift: { index: number; name: string }; start: string; end: string; now: string; current: { date: string; index: number } | null;
+  plan: { date: string; uploadedAt: string; by: string; sameDay: boolean } | null;
+  machines: { code: string; key: string }[]; assemblies: { code: string; key: string }[];
+  planLines: PlanLine[]; fullPlan: FullLine[]; hours: { start: string; rows: HourRow[] }[]; stops: Stop[];
+  standards: { machine: string; pn: string; cycleSeconds: number; cavities: number }[];
+}
+
+// ---------------------------------------------------------------- João's lists (03/12/2026)
+const STOP_CODES = [
+  { code: 2, name: 'Refeição', oee: false, hint: 'sai da meta' },
+  { code: 3, name: 'Falta de energia', oee: false },
+  { code: 4, name: 'Falta de embalagem', oee: true },
+  { code: 5, name: 'Falta de componente', oee: true },
+  { code: 6, name: 'Ajuste início de produção', oee: true },
+  { code: 7, name: 'Try out', oee: false },
+  { code: 8, name: 'Falta de mão de obra', oee: true },
+] as const;
+const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
+const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];
+
+// ---------------------------------------------------------------- test entries (browser only)
+interface PnEntry { pn: string; good: string; scrap: Record<string, number> }
+interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string }
+interface Local { entries: Record<string, Entry>; told: Record<string, { pn: string; cycle: number; cav: number }>; crew: number | null }
+const storeKey = (date: string, shift: number) => `fr-apontamento-teste:${date}:${shift}`;
+function loadLocal(k: string): Local {
+  try { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) return { entries: {}, told: {}, crew: null, ...v }; } catch { /* sem armazenamento */ }
+  return { entries: {}, told: {}, crew: null };
+}
+
+const mk = (s: string) => s.toUpperCase().replace(/\s+/g, '');
+const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const hhmm = (iso: string) => DateTime.fromISO(iso).setZone(tz()).toFormat('HH:mm');
+const hourLabel = (iso: string) => { const d = DateTime.fromISO(iso).setZone(tz()); return `${d.toFormat('HH:mm')}–${d.plus({ hours: 1 }).toFormat('HH:mm')}`; };
+const ekey = (h: number, machine: string) => `${h}|${mk(machine)}`;
+
+interface Line { pn: string; perHour: number | null; critical: boolean; seq: number | null; told?: boolean }
+
+/** minutes of [a, b) covered by the union of the intervals */
+function coveredMin(list: { start: number; end: number }[], a: number, b: number) {
+  const cut = list.map((s) => [Math.max(a, s.start), Math.min(b, s.end)] as const).filter(([x, y]) => y > x).sort((p, q) => p[0] - q[0]);
+  let total = 0, cs = -1, ce = -1;
+  for (const [x, y] of cut) {
+    if (x > ce) { if (ce > cs) total += ce - cs; cs = x; ce = y; } else ce = Math.max(ce, y);
+  }
+  if (ce > cs) total += ce - cs;
+  return Math.round(total / 60000);
+}
+
+/** the hour's balance for each PN: meta (without the meal) = good + scrap + pieces lost in stops + what is missing */
+function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number) {
+  const meal = Number(e.stops[2]) || 0;
+  const coded = Object.entries(e.stops).filter(([c]) => c !== '2').reduce((a, [, v]) => a + (Number(v) || 0), 0);
+  const stopMin = Math.min(60 - meal, autoMin + coded);
+  return lines.map((l, i) => {
+    const p = e.pns[i] ?? { good: '', scrap: {} };
+    const rate = (l.perHour ?? 0) / 60;
+    const meta = Math.round(rate * (60 - meal));
+    const good = Number(p.good) || 0;
+    const scrap = Object.values(p.scrap).reduce((a, v) => a + (Number(v) || 0), 0);
+    const lost = Math.round(rate * Math.max(0, stopMin));
+    const missing = Math.max(0, meta - good - scrap - lost);
+    const state = !l.perHour ? 'sem_ciclo' : p.good === '' ? 'vazio' : good >= meta ? 'ok' : missing === 0 ? 'justificado' : 'falta';
+    return { pn: l.pn, meta, good, scrap, lost, missing, state, stopMin, meal, overflow: autoMin + coded + meal > 60 };
+  });
+}
+
+// ---------------------------------------------------------------- page
+export default function ProductionNewPage() {
+  const [sel, setSel] = useState<{ date?: string; shift?: number }>({});
+  const q = useQuery<ShiftData>({ queryKey: ['producao', 'teste', sel.date ?? '', sel.shift ?? 0], queryFn: () => get(`/api/producao/teste/turno${qs({ date: sel.date, shift: sel.shift })}`), refetchInterval: 300_000 });
+  const [tab, setTab] = useState<'plano' | 'lancar'>('plano');
+  const d = q.data;
+  const k = d ? storeKey(d.date, d.shift.index) : '';
+  const [local, setLocal] = useState<Local>({ entries: {}, told: {}, crew: null });
+  useEffect(() => { if (k) setLocal(loadLocal(k)); }, [k]);
+  const save = (next: Local) => { setLocal(next); try { localStorage.setItem(k, JSON.stringify(next)); } catch { /* ignora */ } };
+
+  if (q.isLoading) return <Spinner />;
+  if (q.error) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
+  if (!d) return null;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <FlaskConical className="mt-0.5 h-5 w-5 shrink-0" />
+        <div className="flex-1"><b>Modo teste.</b> O plano, os setups e as OS/OA são reais. O que você lançar aqui fica só neste navegador e não entra em nenhum número do sistema.</div>
+        <button className="shrink-0 font-medium underline" onClick={() => save({ entries: {}, told: {}, crew: null })}>Limpar testes</button>
+      </div>
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Apontamento de produção</h1>
+          <p className="text-sm text-gray-500">
+            {DateTime.fromISO(d.date).toFormat('dd/MM')} · {d.shift.name} · {hhmm(d.start)}–{hhmm(d.end)}
+            {d.plan ? <> · plano do PCP enviado por {d.plan.by}{!d.plan.sameDay && <b className="text-amber-700"> (de {DateTime.fromISO(d.plan.date).toFormat('dd/MM')})</b>}</> : <b className="text-red-700"> · sem plano do PCP</b>}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input type="date" className="!w-40" value={d.date} onChange={(e) => setSel({ ...sel, date: e.target.value || undefined })} aria-label="Data do turno" />
+          <Segmented value={String(d.shift.index)} onChange={(v) => setSel({ ...sel, shift: Number(v) })} options={[1, 2, 3].map((n) => ({ value: String(n), label: `${n}º turno` }))} />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 border-b border-gray-200">
+        <div className="flex gap-1" role="tablist">
+          {([['plano', 'Plano do turno'], ['lancar', 'Lançar produção']] as const).map(([v, t]) => (
+            <button key={v} role="tab" aria-selected={tab === v} onClick={() => setTab(v)}
+              className={cx('-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold', tab === v ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-500 hover:text-gray-800')}>{t}</button>
+          ))}
+        </div>
+      </div>
+
+      {tab === 'plano'
+        ? <PlanView d={d} local={local} save={save} onLaunch={() => setTab('lancar')} />
+        : <LaunchView d={d} local={local} save={save} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Plano do turno
+function PlanView({ d, local, save, onLaunch }: { d: ShiftData; local: Local; save: (l: Local) => void; onLaunch: () => void }) {
+  const [crew, setCrew] = useState('');
+  const groups = useMemo(() => {
+    const by = new Map<string, PlanLine[]>();
+    for (const l of d.planLines) by.set(l.machine, [...(by.get(l.machine) ?? []), l]);
+    const rank = (ls: PlanLine[]) => (ls.some((l) => l.critical) ? 0 : 1000) + Math.min(...ls.map((l) => l.seq ?? 500));
+    return [...by.entries()].sort((a, b) => rank(a[1]) - rank(b[1]));
+  }, [d.planLines]);
+  const planned = new Set(groups.map(([m]) => mk(m)));
+  const off = d.machines.filter((m) => !planned.has(m.key));
+  const need = groups.reduce((a, [, ls]) => a + Math.max(0, ...ls.map((l) => l.operators ?? 0)), 0);
+  const made = (machine: string, pn: string) => Object.entries(local.entries).filter(([key]) => key.endsWith(`|${mk(machine)}`))
+    .reduce((a, [, e]) => a + (Number(e.pns.find((p) => p.pn === pn)?.good) || 0), 0);
+  const crit = groups.filter(([, ls]) => ls.some((l) => l.critical)).length;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1.4fr_auto]">
+        <Stat label="Máquinas no plano" value={groups.length} />
+        <Stat label="Críticas" value={crit} tone={crit ? 'red' : undefined} />
+        <div className="rounded-xl border border-gray-200 bg-white px-4 py-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-gray-500"><Users className="h-3.5 w-3.5" />Operadores</div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            <span>pede <b className="text-lg tabular-nums">{nf(need)}</b></span>
+            <span className="text-gray-300">|</span>
+            {local.crew != null && !crew ? (
+              <button className="text-left" onClick={() => setCrew(String(local.crew))}>tem <b className="text-lg tabular-nums">{local.crew}</b>{local.crew < need ? <b className="ml-1 text-red-700">faltam {nf(need - local.crew)}</b> : <span className="ml-1 text-emerald-700">ok</span>}</button>
+            ) : (
+              <span className="flex items-center gap-1.5">tem <Input className="w-20" type="number" inputMode="numeric" min={0} value={crew} onChange={(e) => setCrew(e.target.value)} placeholder="?" aria-label="Operadores no turno" />
+                <Button size="sm" kind="primary" disabled={crew === ''} onClick={() => { save({ ...local, crew: Math.max(0, Number(crew)) }); setCrew(''); }}>Ok</Button></span>
+            )}
+          </div>
+        </div>
+        <Button kind="primary" className="h-full min-h-[56px] px-6 text-base" onClick={onLaunch}>Lançar produção <ChevronRight className="h-5 w-5" /></Button>
+      </div>
+
+      {d.fullPlan.length === 0 ? <Empty>O PCP ainda não enviou o plano deste dia.</Empty> : <PcpMirror d={d} made={made} />}
+      {off.length > 0 && (
+        <details className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-semibold text-gray-700">Fora do plano neste turno ({off.length})</summary>
+          <div className="mt-2 flex flex-wrap gap-1.5">{off.map((m) => <span key={m.key} className="rounded-md border border-gray-200 bg-white px-2 py-0.5 text-gray-500">{m.code}{local.told[m.key] && <span className="ml-1 font-mono text-xs text-gray-700">· {local.told[m.key].pn}</span>}</span>)}</div>
+          <p className="mt-2 text-xs text-gray-500">Se alguma estiver rodando, lance por “Lançar produção”: o PN informado fica valendo até um setup.</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const n1 = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+const PRIO = (l: FullLine) => (l.critical ? (/super/i.test(l.note ?? '') ? 'Super crítico' : 'Crítico') : 'Normal');
+
+/** the PCP's "Planejamento diário" as the PCP sees it, same columns, read only; the leader's shift is highlighted */
+function PcpMirror({ d, made }: { d: ShiftData; made: (machine: string, pn: string) => number }) {
+  const t = d.shift.index - 1;
+  const hl = (k: number) => (k === t ? 'bg-brand-50 font-semibold text-gray-900' : 'text-gray-600');
+  return (
+    <div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-gray-200">
+      <table className="w-full min-w-[1240px] text-sm">
+        <thead className="sticky top-0 z-10 bg-gray-50 text-left text-[11px] uppercase tracking-wide text-gray-500">
+          <tr>
+            <th className="px-2 py-2">Máquina</th><th className="px-2">Part number</th><th className="px-2 text-center">Turnos</th>
+            <th className="px-2 text-right">Ciclo · cav</th><th className="px-2 text-center">Quantidade T1 · T2 · T3</th><th className="px-2 text-center">MOD T1 · T2 · T3</th>
+            <th className="px-2">Carregar até</th><th className="px-2">OP</th><th className="px-2 text-center">Seq.</th><th className="px-2">Prioridade</th><th className="px-2">Observação</th>
+            <th className="px-2 text-right">Feito no {d.shift.index}º (teste)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.fullPlan.map((r, i) => {
+            const newMachine = i === 0 || mk(d.fullPlan[i - 1].machine) !== mk(r.machine);
+            const stopped = !r.shifts.length;
+            const ph = r.cycleSeconds ? (3600 / r.cycleSeconds) * (r.cavities || 1) : null;
+            const prio = PRIO(r);
+            const mine = r.shifts.includes(d.shift.index);
+            return (
+              <tr key={i} className={cx('align-top', newMachine && 'border-t border-gray-200', stopped ? 'text-gray-400' : prio === 'Super crítico' ? 'bg-red-50/60' : prio === 'Crítico' ? 'bg-orange-50/50' : '')}>
+                <td className="px-2 py-2 font-bold text-gray-900">{newMachine ? r.machine : ''}</td>
+                <td className="px-2 py-2 font-mono text-[13px]">{r.pn}</td>
+                <td className="px-2 py-2">
+                  <div className="flex justify-center gap-1">{[1, 2, 3].map((k) => <span key={k} className={cx('w-8 rounded-md py-0.5 text-center text-[11px] font-bold ring-1', r.shifts.includes(k) ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-gray-300 ring-gray-200', k === d.shift.index && 'outline outline-2 outline-offset-1 outline-brand-300')}>T{k}</span>)}</div>
+                  {stopped ? <div className="mt-0.5 text-center text-[10px]">parada</div> : r.startTime && <div className="mt-0.5 text-center text-[11px] font-semibold text-violet-800">começa às {r.startTime}</div>}
+                </td>
+                <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{r.cycleSeconds ? `${n1(r.cycleSeconds)} s · ${r.cavities}` : '—'}<div className="text-[10px] text-gray-500">{ph ? `${n1(ph)} pç/h` : 'sem ciclo'}</div></td>
+                <td className="px-2 py-2"><div className="flex justify-center gap-1 tabular-nums">{[0, 1, 2].map((k) => <span key={k} className={cx('w-[4.2rem] rounded px-1 text-right', hl(k))}>{r.shifts.includes(k + 1) && r.qty[k] != null ? nf(r.qty[k]!) : '—'}</span>)}</div></td>
+                <td className="px-2 py-2"><div className="flex justify-center gap-1 tabular-nums">{[0, 1, 2].map((k) => <span key={k} className={cx('w-9 rounded px-1 text-center', hl(k))}>{r.shifts.includes(k + 1) && r.operators[k] != null ? n1(r.operators[k]!) : '—'}</span>)}</div></td>
+                <td className="whitespace-nowrap px-2 py-2">{r.dueAt ? DateTime.fromISO(r.dueAt).setZone(tz()).toFormat('dd/MM HH:mm') : '—'}</td>
+                <td className="px-2 py-2">{r.op ?? '—'}</td>
+                <td className={cx('px-2 py-2 text-center tabular-nums', r.seq != null && r.seq <= 10 && 'font-bold text-red-700')}>{r.seq ?? '—'}</td>
+                <td className="px-2 py-2"><span className={cx('rounded px-1.5 py-0.5 text-xs font-semibold', prio === 'Super crítico' ? 'bg-red-600 text-white' : prio === 'Crítico' ? 'bg-orange-100 text-orange-800' : 'text-gray-500')}>{prio}</span></td>
+                <td className="max-w-[16rem] px-2 py-2 text-xs">{r.note ?? ''}</td>
+                <td className="px-2 py-2 text-right">{mine && r.qty[t] ? <ProgressMini done={made(r.machine, r.pn)} total={r.qty[t]!} /> : ''}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const times = (ls: PlanLine[]) => {
+  const st = ls.find((l) => l.startTime)?.startTime;
+  const due = ls.map((l) => l.dueAt).filter(Boolean).sort()[0];
+  return [st && `começa ${st}`, due && `carregar até ${DateTime.fromISO(due).setZone(tz()).toFormat('HH:mm')}`].filter(Boolean).join(' · ');
+};
+
+function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: 'red' }) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white px-4 py-3">
+      <div className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</div>
+      <div className={cx('mt-1 text-2xl font-bold tabular-nums', tone === 'red' ? 'text-red-700' : 'text-gray-900')}>{value}</div>
+    </div>
+  );
+}
+function Prio({ critical, seq }: { critical: boolean; seq: number | null }) {
+  return <>
+    {critical && <span className="rounded bg-red-600 px-1.5 py-px text-[10px] font-bold text-white">CRÍTICO</span>}
+    {seq != null && <span className={cx('rounded px-1.5 py-px text-[10px] font-bold', seq <= 10 ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-600')}>#{seq}</span>}
+  </>;
+}
+function ProgressMini({ done, total }: { done: number; total: number }) {
+  const pct = Math.min(1, done / total);
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-gray-500">
+      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-gray-100"><span className={cx('block h-full', pct >= 1 ? 'bg-emerald-500' : 'bg-brand-600')} style={{ width: `${pct * 100}%` }} /></span>
+      <span className="tabular-nums">{nf(done)}/{nf(total)}</span>
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- Lançar
+function LaunchView({ d, local, save }: { d: ShiftData; local: Local; save: (l: Local) => void }) {
+  const nowMs = +new Date(d.now);
+  const currentIdx = d.hours.findIndex((h) => +new Date(h.start) <= nowMs && nowMs < +new Date(h.start) + 3600_000);
+  const [hour, setHour] = useState(() => (currentIdx > 0 ? currentIdx - 1 : 0));
+  const [open, setOpen] = useState<string | null>(null);
+  const h = d.hours[hour];
+
+  /** what each machine runs in this hour: the plan/setup rows, or the PN the leader told */
+  const linesOf = (code: string): Line[] => {
+    const rows = h?.rows.filter((r) => mk(r.machine) === mk(code)) ?? [];
+    if (rows.length) return rows.map((r) => ({ pn: r.pn, perHour: r.perHour, critical: r.critical, seq: r.seq }));
+    const t = local.told[mk(code)];
+    return t ? [{ pn: t.pn, perHour: Math.round((3600 / t.cycle) * t.cav * 10) / 10, critical: false, seq: null, told: true }] : [];
+  };
+  const inPlan = d.machines.filter((m) => h?.rows.some((r) => mk(r.machine) === m.key));
+  const others = [...d.machines.filter((m) => !inPlan.includes(m)), ...d.assemblies];
+  const done = (code: string) => local.entries[ekey(hour, code)];
+  const nDone = (i: number) => Object.keys(local.entries).filter((x) => x.startsWith(`${i}|`)).length;
+  const nPlan = (i: number) => new Set(d.hours[i].rows.map((r) => mk(r.machine))).size;
+
+  return (
+    <div className="space-y-4">
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-gray-700">1. Escolha o horário</h2>
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {d.hours.map((x, i) => {
+            const future = +new Date(x.start) > nowMs;
+            const n = nDone(i), p = nPlan(i);
+            return (
+              <button key={x.start} onClick={() => setHour(i)} aria-pressed={hour === i}
+                className={cx('min-w-[104px] shrink-0 rounded-xl border px-3 py-2 text-left', hour === i ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-200' : 'border-gray-200 bg-white hover:border-gray-300', future && hour !== i && 'opacity-50')}>
+                <div className="text-sm font-bold tabular-nums text-gray-900">{hourLabel(x.start)}</div>
+                <div className={cx('text-xs', n && n >= p ? 'font-semibold text-emerald-700' : 'text-gray-500')}>{i === currentIdx ? 'agora · ' : ''}{n}/{p} lançadas</div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-gray-700">2. Toque na máquina · {h ? hourLabel(h.start) : ''}</h2>
+        {inPlan.length === 0 ? <Empty>Nenhuma máquina no plano nesta hora.</Empty> : (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+            {inPlan.map((m) => <MachineCard key={m.key} code={m.code} lines={linesOf(m.code)} entry={done(m.code)} stopMin={coveredMin(d.stops.filter((s) => s.machine === m.key), +new Date(h.start), +new Date(h.start) + 3600_000)} onClick={() => setOpen(m.code)} />)}
+          </div>
+        )}
+      </section>
+
+      {others.length > 0 && (
+        <details className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+          <summary className="cursor-pointer text-sm font-semibold text-gray-700">Máquinas fora do plano e montagens ({others.length})</summary>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {others.map((m) => (
+              <button key={m.key} onClick={() => setOpen(m.code)} className={cx('rounded-lg border px-3 py-2 text-sm', done(m.code) ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300')}>
+                <b>{m.code}</b>{local.told[m.key] && <span className="ml-1 font-mono text-xs">· {local.told[m.key].pn}</span>}{done(m.code) && ' ✓'}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {open && h && (
+        <EntrySheet key={`${hour}|${open}`} d={d} hourIdx={hour} code={open} lines={linesOf(open)} local={local} save={save}
+          isAssembly={d.assemblies.some((a) => a.code === open)} onClose={() => setOpen(null)} />
+      )}
+    </div>
+  );
+}
+
+function MachineCard({ code, lines, entry, stopMin, onClick }: { code: string; lines: Line[]; entry?: Entry; stopMin: number; onClick: () => void }) {
+  const crit = lines.some((l) => l.critical);
+  const seq = Math.min(...lines.map((l) => l.seq ?? 999));
+  const status = entry ? (entry.noProgram ? 'sem' : entry.pns.every((p, i) => Number(p.good) >= Math.round(lines[i]?.perHour ?? 0)) ? 'ok' : 'just') : 'pend';
+  return (
+    <button onClick={onClick} className={cx('flex flex-col gap-1.5 rounded-xl border bg-white p-3 text-left transition hover:shadow-sm',
+      status === 'ok' ? 'border-emerald-300 bg-emerald-50' : status === 'just' ? 'border-amber-300 bg-amber-50' : status === 'sem' ? 'border-gray-300 bg-gray-100' : 'border-gray-200',
+      crit && 'border-l-4 border-l-red-600')}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-2xl font-bold leading-none text-gray-900">{code}</span>
+        {status === 'pend' ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600">lançar</span>
+          : status === 'ok' ? <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+          : status === 'just' ? <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-900">justificada</span>
+          : <span className="rounded-full bg-gray-300 px-2 py-0.5 text-[11px] font-semibold text-gray-700">sem prog.</span>}
+      </div>
+      <div className="flex flex-wrap gap-1"><Prio critical={crit} seq={seq < 999 ? seq : null} /></div>
+      {lines.map((l) => <div key={l.pn} className="truncate font-mono text-xs text-gray-700">{l.pn}</div>)}
+      <div className="text-xs text-gray-500">meta <b className="text-gray-800">{lines[0]?.perHour ? nf(lines[0].perHour) : '—'}</b> pç/h{lines.length > 1 ? ' cada' : ''}</div>
+      {stopMin > 0 && <div className="flex items-center gap-1 text-xs font-medium text-amber-800"><Wrench className="h-3.5 w-3.5" />{stopMin} min parada (OS/OA/setup)</div>}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------- the entry sheet
+function EntrySheet({ d, hourIdx, code, lines: given, local, save, isAssembly, onClose }: {
+  d: ShiftData; hourIdx: number; code: string; lines: Line[]; local: Local; save: (l: Local) => void; isAssembly: boolean; onClose: () => void;
+}) {
+  const h = d.hours[hourIdx];
+  const a = +new Date(h.start), b = a + 3600_000;
+  const key = ekey(hourIdx, code);
+  const saved = local.entries[key];
+  const [lines, setLines] = useState<Line[]>(given);
+  const [e, setE] = useState<Entry>(() => saved ? structuredClone(saved) : { pns: given.map((l) => ({ pn: l.pn, good: '', scrap: {} })), stops: {}, ignored: [], noProgram: false, at: '' });
+  const [picker, setPicker] = useState<number | null>(null);
+  const defects = isAssembly ? DEFECTS_MONTAGEM : DEFECTS_SOPRO;
+
+  const found = d.stops.filter((s) => s.machine === mk(code) && s.end > a && s.start < b);
+  const used = found.filter((s) => !e.ignored.includes(s.ref));
+  const autoMin = coveredMin(used, a, b);
+  const bal = balance(lines, e, autoMin);
+  const ready = lines.length > 0 && bal.every((x) => x.state === 'ok' || x.state === 'justificado') && !bal[0]?.overflow;
+
+  const finish = (entry: Entry) => { save({ ...local, entries: { ...local.entries, [key]: { ...entry, at: new Date().toISOString() } } }); onClose(); };
+  const remove = () => { const { [key]: _, ...rest } = local.entries; save({ ...local, entries: rest }); onClose(); };
+  const setPn = (i: number, p: Partial<PnEntry>) => setE({ ...e, pns: e.pns.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+
+  if (!lines.length) {
+    return <AskPn d={d} code={code} hourLabel={hourLabel(h.start)} onClose={onClose} onPick={(pn, cycle, cav) => {
+      save({ ...local, told: { ...local.told, [mk(code)]: { pn, cycle, cav } } });
+      const l = { pn, perHour: Math.round((3600 / cycle) * cav * 10) / 10, critical: false, seq: null, told: true };
+      setLines([l]);
+      setE({ ...e, pns: [{ pn, good: '', scrap: {} }] });
+    }} />;
+  }
+
+  return (
+    <Modal open wide onClose={onClose} title={<span className="flex flex-wrap items-center gap-2">Máquina {code} <span className="font-normal text-gray-500">· {hourLabel(h.start)}</span>{lines.length > 1 && <span className="rounded bg-gray-100 px-1.5 text-xs font-medium text-gray-600">{lines.length} PNs juntos</span>}</span>}
+      footer={<>
+        {saved && <Button kind="ghost" className="mr-auto text-red-700" onClick={remove}><Trash2 className="h-4 w-4" />Apagar teste</Button>}
+        <Button onClick={() => finish({ ...e, noProgram: true })}><Ban className="h-4 w-4" />Sem programação nesta hora</Button>
+        <Button kind="primary" disabled={!ready} onClick={() => finish({ ...e, noProgram: false })}>Salvar hora (teste)</Button>
+      </>}>
+      <div className="space-y-5">
+        {/* the balance, always on top */}
+        <div className="space-y-2">
+          {bal.map((x) => <BalanceBar key={x.pn} x={x} showPn={lines.length > 1} />)}
+          {bal[0]?.overflow && <p className="flex items-center gap-1.5 text-sm font-semibold text-red-700"><AlertTriangle className="h-4 w-4" />As paradas somam mais de 60 minutos: confira.</p>}
+        </div>
+
+        {/* production per PN */}
+        {lines.map((l, i) => {
+          const p = e.pns[i];
+          const letters = Object.entries(p.scrap);
+          return (
+            <section key={l.pn} className="rounded-xl border border-gray-200 p-4">
+              <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-base font-semibold text-gray-900">{l.pn}</span><Prio critical={l.critical} seq={l.seq} />
+                {l.told && <span className="text-xs text-gray-500">PN informado pelo líder</span>}
+              </div>
+              <div className="grid gap-4 sm:grid-cols-[200px_1fr]">
+                <label className="block">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Peças boas</span>
+                  <input type="number" inputMode="numeric" min={0} value={p.good} onChange={(ev) => setPn(i, { good: ev.target.value })} placeholder="0"
+                    className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-3 text-3xl font-bold tabular-nums text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200" aria-label={`Peças boas ${l.pn}`} />
+                </label>
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Refugo por defeito</span>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    {letters.map(([L, n]) => (
+                      <span key={L} className="flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 py-1 pl-2 pr-1 text-sm">
+                        <b className="text-red-800">{L}</b><span className="max-w-[9rem] truncate text-xs text-red-900">{defects.find((x) => x[0] === L)?.[1]}</span>
+                        <input type="number" inputMode="numeric" min={0} value={n || ''} aria-label={`Refugo ${L}`}
+                          onChange={(ev) => setPn(i, { scrap: { ...p.scrap, [L]: Math.max(0, Number(ev.target.value) || 0) } })}
+                          className="w-16 rounded-md border border-red-200 bg-white px-2 py-1 text-right tabular-nums" />
+                        <button aria-label={`Tirar ${L}`} className="rounded p-0.5 text-red-700 hover:bg-red-100" onClick={() => { const { [L]: _, ...rest } = p.scrap; setPn(i, { scrap: rest }); }}><X className="h-4 w-4" /></button>
+                      </span>
+                    ))}
+                    <Button size="sm" onClick={() => setPicker(picker === i ? null : i)}><Plus className="h-4 w-4" />Defeito{picker === i ? <ChevronDown className="h-4 w-4 rotate-180" /> : <ChevronDown className="h-4 w-4" />}</Button>
+                  </div>
+                  {picker === i && (
+                    <div className="mt-2 grid grid-cols-1 gap-1 rounded-xl border border-gray-200 bg-gray-50 p-2 sm:grid-cols-2">
+                      {defects.map(([L, t]) => (
+                        <button key={L} disabled={L in p.scrap} onClick={() => { setPn(i, { scrap: { ...p.scrap, [L]: 0 } }); setPicker(null); }}
+                          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white disabled:opacity-40">
+                          <b className="w-5 text-center text-gray-900">{L}</b><span className="text-gray-700">{t}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          );
+        })}
+
+        {/* stops */}
+        <section className="rounded-xl border border-gray-200 p-4">
+          <h3 className="text-sm font-semibold text-gray-900">Paradas nesta hora{lines.length > 1 && <span className="font-normal text-gray-500"> · valem para todos os PNs</span>}</h3>
+          <div className="mt-2 space-y-2">
+            {found.length === 0 ? <p className="text-sm text-gray-500">O sistema não achou OS, OA nem setup com a máquina parada nesta hora.</p> : found.map((s) => {
+              const on = !e.ignored.includes(s.ref);
+              return (
+                <label key={s.ref} className={cx('flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2', on ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white opacity-70')}>
+                  <input type="checkbox" className="h-5 w-5 accent-amber-600" checked={on} onChange={() => setE({ ...e, ignored: on ? [...e.ignored, s.ref] : e.ignored.filter((r) => r !== s.ref) })} />
+                  <span className="flex-1 text-sm"><b>{s.source === 'setup' ? 'Setup' : s.source === 'ajuste' ? 'OA' : 'OS'} · {coveredMin([s], a, b)} min</b><span className="block text-xs text-gray-600">{s.label} · {DateTime.fromMillis(s.start).setZone(tz()).toFormat('HH:mm')}–{s.end >= Date.now() - 60_000 ? 'aberta' : DateTime.fromMillis(s.end).setZone(tz()).toFormat('HH:mm')}</span></span>
+                  <span className="text-xs font-medium text-gray-600">{on ? 'conta' : 'não conta'}</span>
+                </label>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {STOP_CODES.map((c) => {
+              const v = e.stops[c.code];
+              const active = v != null;
+              return active ? (
+                <span key={c.code} className="flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 py-1 pl-2 pr-1 text-sm">
+                  <b>{c.code}</b>{c.name}
+                  <input type="number" inputMode="numeric" min={0} max={60} value={v || ''} placeholder="min" aria-label={`${c.name} em minutos`}
+                    onChange={(ev) => setE({ ...e, stops: { ...e.stops, [c.code]: Math.max(0, Math.min(60, Number(ev.target.value) || 0)) } })}
+                    className="w-16 rounded-md border border-brand-200 bg-white px-2 py-1 text-right tabular-nums" />
+                  <span className="text-xs text-gray-500">min</span>
+                  <button aria-label={`Tirar ${c.name}`} className="rounded p-0.5 hover:bg-brand-100" onClick={() => { const { [c.code]: _, ...rest } = e.stops; setE({ ...e, stops: rest }); }}><X className="h-4 w-4" /></button>
+                </span>
+              ) : (
+                <button key={c.code} onClick={() => setE({ ...e, stops: { ...e.stops, [c.code]: 0 } })}
+                  className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm text-gray-700 hover:border-gray-300">
+                  <b className="mr-1">{c.code}</b>{c.name}{'hint' in c && c.hint ? <span className="ml-1 text-xs text-gray-400">({c.hint})</span> : !c.oee && <span className="ml-1 text-xs text-gray-400">(fora do OEE)</span>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </Modal>
+  );
+}
+
+function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; showPn: boolean }) {
+  const total = Math.max(x.meta, x.good + x.scrap + x.lost, 1);
+  const seg = (n: number, cls: string, label: string) => n > 0 && <div className={cx('h-full', cls)} style={{ width: `${(n / total) * 100}%` }} title={`${label}: ${n}`} />;
+  return (
+    <div className="rounded-xl bg-gray-50 p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="text-sm text-gray-600">{showPn && <span className="mr-2 font-mono font-semibold text-gray-900">{x.pn}</span>}Meta da hora <b className="text-2xl tabular-nums text-gray-900">{x.meta}</b> pç{x.meal > 0 && <span className="ml-1 text-xs">(−{x.meal} min de refeição)</span>}</div>
+        <div className={cx('flex items-center gap-1 text-sm font-semibold', x.state === 'ok' ? 'text-emerald-700' : x.state === 'justificado' ? 'text-amber-700' : x.state === 'falta' ? 'text-red-700' : 'text-gray-500')}>
+          {x.state === 'ok' ? <><CheckCircle2 className="h-4 w-4" />Bateu a meta</> : x.state === 'justificado' ? <><CheckCircle2 className="h-4 w-4" />Justificado</>
+            : x.state === 'falta' ? <><AlertTriangle className="h-4 w-4" />Faltam {x.missing} pç sem motivo</> : x.state === 'sem_ciclo' ? 'PN sem ciclo na carga máquina' : <><Clock className="h-4 w-4" />Informe as peças boas</>}
+        </div>
+      </div>
+      <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-gray-200">
+        {seg(x.good, 'bg-emerald-500', 'Boas')}{seg(x.scrap, 'bg-red-500', 'Refugo')}{seg(x.lost, 'bg-amber-400', 'Paradas')}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-4 text-xs text-gray-600">
+        <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />boas <b>{x.good}</b></span>
+        <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />refugo <b>{x.scrap}</b></span>
+        <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-400" />perdidas em paradas <b>{x.lost}</b> <span className="text-gray-400">({x.stopMin} min)</span></span>
+        {x.missing > 0 && x.state !== 'vazio' && <span className="text-red-700">sem motivo <b>{x.missing}</b></span>}
+      </div>
+    </div>
+  );
+}
+
+function AskPn({ d, code, hourLabel: hl, onClose, onPick }: { d: ShiftData; code: string; hourLabel: string; onClose: () => void; onPick: (pn: string, cycle: number, cav: number) => void }) {
+  const known = d.standards.filter((s) => mk(s.machine) === mk(code));
+  const [pn, setPn] = useState('');
+  const std = d.standards.find((s) => s.pn.toUpperCase() === pn.trim().toUpperCase() && mk(s.machine) === mk(code)) ?? d.standards.find((s) => s.pn.toUpperCase() === pn.trim().toUpperCase());
+  const [cycle, setCycle] = useState('');
+  const [cav, setCav] = useState('1');
+  const ok = pn.trim() && (std || Number(cycle) > 0);
+  return (
+    <Modal open onClose={onClose} title={`Máquina ${code} · ${hl}`}
+      footer={<Button kind="primary" disabled={!ok} onClick={() => std ? onPick(pn.trim().toUpperCase(), std.cycleSeconds, std.cavities || 1) : onPick(pn.trim().toUpperCase(), Number(cycle), Number(cav) || 1)}>Continuar</Button>}>
+      <div className="space-y-4">
+        <p className="text-sm text-gray-600">Esta máquina está fora do plano neste turno. Qual PN está rodando? Ele fica valendo nas próximas horas até um setup mudar a máquina.</p>
+        {known.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {known.slice(0, 8).map((s) => (
+              <button key={s.pn} onClick={() => setPn(s.pn)} className={cx('rounded-lg border px-2.5 py-1.5 text-sm', pn === s.pn ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300')}>
+                <span className="font-mono">{s.pn}</span><span className="ml-1 text-xs text-gray-500">{s.cycleSeconds} s · {s.cavities} cav</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="block text-sm font-medium text-gray-700">PN<Input value={pn} onChange={(e) => setPn(e.target.value)} placeholder="ex.: 10001055914" className="mt-1 font-mono" /></label>
+        {pn.trim() && (std ? <p className="text-sm text-emerald-700">Carga máquina: {std.cycleSeconds} s · {std.cavities} cavidade(s).</p> : (
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm font-medium text-gray-700">Ciclo (s)<Input type="number" min={1} value={cycle} onChange={(e) => setCycle(e.target.value)} className="mt-1" /></label>
+            <label className="block text-sm font-medium text-gray-700">Cavidades<Input type="number" min={1} value={cav} onChange={(e) => setCav(e.target.value)} className="mt-1" /></label>
+            <p className="col-span-2 text-xs text-gray-500">PN sem carga máquina: informe o ciclo só para o teste.</p>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
