@@ -3,6 +3,7 @@ import { AlertTriangle, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, 
 import { DateTime } from 'luxon';
 import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
+import { StaffDeliveryCard } from './ProductionStaff';
 import { DEFAULT_STARTS, lineFinish, lineStart, minToTime, shiftAtMin, piecesPerHour, PRIORITY_LABEL, setupNeeds, shiftQty, type DayStarts, type SetupNeed } from '@shared/pcp';
 import { Button, cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
 import { errorMessage, get, post, put, qs } from '../lib/api';
@@ -310,6 +311,7 @@ export function PcpPage() {
           )}
         </Modal>
       )}
+      <StaffDeliveryCard date={date} />
     </div>
   );
 }

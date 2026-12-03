@@ -10,6 +10,7 @@ import { shiftOf } from '@shared/shifts';
 import { api, errorMessage, get, patch, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
 import { OeeDashboard } from './ProductionOee';
+import { NewProduction } from './ProductionNew';
 import { HeadcountBar, StaffDeliveryCard, useStaff } from './ProductionStaff';
 import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Segmented, Select, Spinner } from '../components/ui';
 
@@ -71,7 +72,7 @@ export function ProductionPage() {
   const opts = useQuery<Options>({ queryKey: ['producao', 'opcoes'], queryFn: () => get('/api/producao/opcoes') });
   const [day, setDay] = useState(() => DateTime.now().setZone(zone()).toISODate()!);
   const [tab, setTabState] = useState<Tab>(() => {
-    try { return (localStorage.getItem(TAB_KEY) as Tab) || 'apontar'; } catch { return 'apontar'; }
+    try { return (localStorage.getItem(TAB_KEY) as Tab) || 'planejamento'; } catch { return 'apontar'; }
   });
   const setTab = (t: Tab) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* private mode */ } };
   if (opts.isLoading) return <Spinner />;
@@ -82,13 +83,13 @@ export function ProductionPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900"><Factory className="h-5 w-5 text-brand-600" />Produção</h1>
         <Segmented<Tab> value={tab} onChange={setTab} options={[
-          { value: 'apontar', label: 'Apontar' },
+          { value: 'planejamento', label: 'Planejamento' },
+          { value: 'apontar', label: 'Lançar produção' },
           { value: 'conferencia', label: 'Conferência' },
           { value: 'oee', label: 'OEE' },
-          { value: 'planejamento', label: 'Planejamento' },
         ]} />
       </header>
-      {tab === 'apontar' && <TabletRound onNeedPlan={() => setTab('planejamento')} />}
+      {(tab === 'apontar' || tab === 'planejamento') && <NewProduction embedded tab={tab === 'apontar' ? 'lancar' : 'plano'} onTab={(t) => setTab(t === 'lancar' ? 'apontar' : 'planejamento')} />}
       {tab === 'conferencia' && (
         <>
           <ConferenceView day={day} setDay={setDay} machines={o.machines} options={o} />
@@ -96,13 +97,7 @@ export function ProductionPage() {
         </>
       )}
       {tab === 'oee' && <OeeDashboard machines={o.machines} />}
-      {tab === 'planejamento' && (
-        <>
-          <StaffDeliveryCard />
-          <PlanningPanel />
-          <StandardsSection o={o} />
-        </>
-      )}
+
     </div>
   );
 }

@@ -4,12 +4,11 @@ import { z } from 'zod';
 import { machineKey } from '../../../shared/production.js';
 import { requireUser } from '../auth.js';
 import { q } from '../db.js';
-import { forbidden } from '../errors.js';
 import { planMachineKey } from '../services/productionPlanImport.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 import { atOfDay, dayStarts } from './pcp.js';
-import { loadStops } from './production.js';
+import { guard, loadStops } from './production.js';
 import { planFor, roundPlan, shiftOfHour } from './productionRound.js';
 import { placeLists } from './workOrders.js';
 
@@ -17,7 +16,7 @@ import { placeLists } from './workOrders.js';
  * Novo apontamento — modo teste (João, 03/12/2026): "quero testar no sistema sem computar dados". One read-only call
  * with everything the new screen needs for a shift: the PCP's plan of the shift per machine, what runs in each hour
  * (plan corrected by setups, same rule as the rodada), and the real OS/OA/setup stops. Nothing here writes; the
- * screen keeps the test entries only in the browser. Admin only until João approves.
+ * screen keeps the test entries only in the browser. Same access as the Produção tab (João released it to the leaders for testing on 03/12/2026).
  */
 
 const query = z.object({
@@ -28,7 +27,7 @@ const query = z.object({
 export async function productionTestRoutes(app: FastifyInstance) {
   app.get('/api/producao/teste/turno', async (req) => {
     const u = requireUser(req);
-    if (u.role !== 'admin') throw forbidden('A tela de teste do novo apontamento é só do administrador por enquanto.');
+    await guard(u);
     const { timezone: zone, shifts } = await getConfig();
     const now = DateTime.now().setZone(zone);
     const cur = shiftOfHour(now.startOf('hour'), shifts, zone);

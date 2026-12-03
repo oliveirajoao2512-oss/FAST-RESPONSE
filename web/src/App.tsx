@@ -27,7 +27,6 @@ const WorkOrdersPage = lazy(() => import('./pages/WorkOrders').then((m) => ({ de
 const osPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="manutencao" /></Suspense>;
 const SetupDashboardPage = lazy(() => import('./pages/Setup').then((m) => ({ default: m.SetupDashboardPage })));
 const PlantPanelPage = lazy(() => import('./pages/PlantPanel').then((m) => ({ default: m.PlantPanelPage })));
-const ProductionNewPage = lazy(() => import('./pages/ProductionNew'));
 const ProductionPage = lazy(() => import('./pages/Production').then((m) => ({ default: m.ProductionPage })));
 const PcpPage = lazy(() => import('./pages/Pcp').then((m) => ({ default: m.PcpPage })));
 const PcpLoadPage = lazy(() => import('./pages/PcpLoad').then((m) => ({ default: m.PcpLoadPage })));
@@ -106,7 +105,7 @@ export function App() {
         <Route path="os" element={osPage} />
         <Route path="ajustes" element={adjPage} />
         {canReportProduction(me, me.area?.slug) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
-        {me.role === 'admin' && <Route path="apontamento-novo" element={<Suspense fallback={<Spinner />}><ProductionNewPage /></Suspense>} />}
+        <Route path="apontamento-novo" element={<Navigate to="/producao" replace />} />
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
         {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}

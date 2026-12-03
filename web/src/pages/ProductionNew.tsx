@@ -87,10 +87,18 @@ function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number
 }
 
 // ---------------------------------------------------------------- page
+export type NewTab = 'plano' | 'lancar';
+
+/** standalone page (kept for the old link) */
 export default function ProductionNewPage() {
+  const [tab, setTab] = useState<NewTab>('plano');
+  return <NewProduction tab={tab} onTab={setTab} />;
+}
+
+/** the new plan + entry screens; `embedded` = inside the Produção page, which draws the tabs itself */
+export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; onTab: (t: NewTab) => void; embedded?: boolean }) {
   const [sel, setSel] = useState<{ date?: string; shift?: number }>({});
   const q = useQuery<ShiftData>({ queryKey: ['producao', 'teste', sel.date ?? '', sel.shift ?? 0], queryFn: () => get(`/api/producao/teste/turno${qs({ date: sel.date, shift: sel.shift })}`), refetchInterval: 300_000 });
-  const [tab, setTab] = useState<'plano' | 'lancar'>('plano');
   const d = q.data;
   const k = d ? storeKey(d.date, d.shift.index) : '';
   const [local, setLocal] = useState<Local>({ entries: {}, told: {}, crew: null });
@@ -102,7 +110,7 @@ export default function ProductionNewPage() {
   if (!d) return null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <div className={cx('space-y-4', !embedded && 'mx-auto max-w-6xl')}>
       <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <FlaskConical className="mt-0.5 h-5 w-5 shrink-0" />
         <div className="flex-1"><b>Modo teste.</b> O plano, os setups e as OS/OA são reais. O que você lançar aqui fica só neste navegador e não entra em nenhum número do sistema.</div>
@@ -111,8 +119,8 @@ export default function ProductionNewPage() {
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Apontamento de produção</h1>
-          <p className="text-sm text-gray-500">
+          {!embedded && <h1 className="text-2xl font-bold text-gray-900">Apontamento de produção</h1>}
+          <p className={cx('text-gray-500', embedded ? 'text-base font-medium text-gray-700' : 'text-sm')}>
             {DateTime.fromISO(d.date).toFormat('dd/MM')} · {d.shift.name} · {hhmm(d.start)}–{hhmm(d.end)}
             {d.plan ? <> · plano do PCP enviado por {d.plan.by}{!d.plan.sameDay && <b className="text-amber-700"> (de {DateTime.fromISO(d.plan.date).toFormat('dd/MM')})</b>}</> : <b className="text-red-700"> · sem plano do PCP</b>}
           </p>
@@ -123,14 +131,14 @@ export default function ProductionNewPage() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-b border-gray-200">
+      {!embedded && <div className="flex items-center justify-between gap-3 border-b border-gray-200">
         <div className="flex gap-1" role="tablist">
           {([['plano', 'Plano do turno'], ['lancar', 'Lançar produção']] as const).map(([v, t]) => (
             <button key={v} role="tab" aria-selected={tab === v} onClick={() => setTab(v)}
               className={cx('-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold', tab === v ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-500 hover:text-gray-800')}>{t}</button>
           ))}
         </div>
-      </div>
+      </div>}
 
       {tab === 'plano'
         ? <PlanView d={d} local={local} save={save} onLaunch={() => setTab('lancar')} />
