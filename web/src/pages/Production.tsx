@@ -93,7 +93,10 @@ export function ProductionPage() {
       {tab === 'conferencia' && (
         <>
           <ConferenceView day={day} setDay={setDay} machines={o.machines} options={o} />
-          <ManualReport o={o} onSaved={(d) => setDay(d)} />
+          <details className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm">
+            <summary className="cursor-pointer font-medium text-gray-600">Apontar um período fora da grade de horas</summary>
+            <div className="mt-3"><ManualReport o={o} onSaved={(d) => setDay(d)} /></div>
+          </details>
         </>
       )}
       {tab === 'oee' && <OeeDashboard machines={o.machines} />}
@@ -238,90 +241,132 @@ function ReportForm({ o, onSaved, onClose }: { o: Options; onSaved: (day: string
 
 /* ------------------------------------------------------------------ conferência */
 
+type Cell = 'ok' | 'just' | 'bad' | 'off' | 'nostd';
+const CELL: Record<Cell, { cls: string; label: string }> = {
+  ok: { cls: 'bg-emerald-500 text-white', label: 'Bateu a meta' },
+  just: { cls: 'bg-amber-400 text-amber-950', label: 'Justificado' },
+  bad: { cls: 'bg-red-600 text-white', label: 'Sem justificativa' },
+  off: { cls: 'bg-gray-300 text-gray-700', label: 'Sem programação' },
+  nostd: { cls: 'bg-white text-gray-500 ring-1 ring-inset ring-gray-300', label: 'Sem ciclo' },
+};
+const cellOf = (e: Entry): Cell => (e.otherStopReason === 'Máquina sem programação' ? 'off' : e.status === 'meta' ? 'ok' : e.status === 'sem_padrao' ? 'nostd' : e.status === 'justificada' || e.reason ? 'just' : 'bad');
+const RANK: Record<Cell, number> = { bad: 4, just: 3, nostd: 2, ok: 1, off: 0 };
+
+/**
+ * Conferência (João, 03/12/2026: "muito poluída"): one board per shift, machines × hours, each hour a colored square
+ * with the pieces made; the detail (stops, reason, correction) opens only when the hour is touched.
+ */
 function ConferenceView({ day, setDay, machines, options }: { day: string; setDay: (d: string) => void; machines: string[]; options: Options }) {
-  const [machine, setMachine] = useState('');
-  const [status, setStatus] = useState<'' | CheckStatus>('');
   const [shift, setShift] = useState('');
+  const [onlyBad, setOnlyBad] = useState(false);
+  const [open, setOpen] = useState<Entry[] | null>(null);
   const query = useQuery<Conference>({
-    queryKey: ['producao', 'conferencia', day, machine],
-    queryFn: () => get(`/api/producao/conferencia${qs({ from: day, to: day, machine: machine || undefined })}`),
+    queryKey: ['producao', 'conferencia', day],
+    queryFn: () => get(`/api/producao/conferencia${qs({ from: day, to: day })}`),
   });
   const d = query.data;
-  const list = d?.entries.filter((e) => (!status || e.status === status) && (!shift || (e.shift ?? 'Sem turno') === shift)) ?? [];
   const shiftNames: string[] = [...options.shifts.map((x: { name: string }) => x.name), ...(d?.entries.some((e) => !e.shift) ? ['Sem turno'] : [])];
+  const all = d?.entries ?? [];
+  const made = all.reduce((a, e) => a + e.quantity, 0), meta = all.reduce((a, e) => a + (e.expected ?? 0), 0);
+  const bad = all.filter((e) => cellOf(e) === 'bad');
+  const order = (m: string) => { const i = machines.findIndex((x) => x.toUpperCase().replace(/\s+/g, '') === m.toUpperCase().replace(/\s+/g, '')); return i < 0 ? 999 : i; };
+  // keep the open detail in sync after a reason is saved
+  const openNow = open && d ? open.map((o) => d.entries.find((e) => e.id === o.id) ?? o) : open;
+
   return (
-    <Card title="Conferência: produção × paradas registradas"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-40"><Input type="date" aria-label="Dia" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div>
-          <div className="w-44"><Select aria-label="Máquina" value={machine} onChange={(e) => setMachine(e.target.value)}>
-            <option value="">Todas as máquinas</option>
-            {machines.map((m) => <option key={m} value={m}>Máquina {m}</option>)}
-          </Select></div>
-        </div>
-      }>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-40"><Input type="date" aria-label="Dia" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div>
+        <Segmented<string> value={shift} onChange={setShift} options={[{ value: '', label: 'Todos' }, ...shiftNames.map((n) => ({ value: n, label: n }))]} />
+        <label className="ml-auto flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" className="h-4 w-4 accent-red-600" checked={onlyBad} onChange={(e) => setOnlyBad(e.target.checked)} />Só o que falta justificar</label>
+      </div>
+
       {query.isLoading ? <Spinner /> : query.error ? <ErrorBox error={query.error} onRetry={() => query.refetch()} /> : d && (
-        <div className="space-y-4">
-          {d.setup && !d.setup.ok && (
-            <p className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="h-4 w-4" />O Controle de Setup não respondeu: os setups não entraram nesta conferência.</p>
-          )}
-          <Totals t={d.totals} />
-          {d.entries.length > 0 && (
-            <Segmented<'' | CheckStatus> value={status} onChange={setStatus} options={[
-              { value: '', label: `Todos ${d.entries.length}` },
-              { value: 'divergencia', label: `Não justificado ${d.totals.byStatus.divergencia}` },
-              { value: 'justificada', label: `Justificado ${d.totals.byStatus.justificada}` },
-              { value: 'meta', label: `Na meta ${d.totals.byStatus.meta}` },
-              ...(d.totals.byStatus.sem_padrao ? [{ value: 'sem_padrao' as const, label: `Sem ciclo ${d.totals.byStatus.sem_padrao}` }] : []),
-            ]} />
-          )}
-          {d.entries.length > 0 && (
-            <Segmented<string> value={shift} onChange={setShift} options={[{ value: '', label: 'Todos os turnos' }, ...shiftNames.map((n) => ({ value: n, label: `${n} ${d.entries.filter((e) => (e.shift ?? 'Sem turno') === n).length}` }))]} />
-          )}
-          {list.length === 0 ? <Empty>Nenhum apontamento {status || shift ? 'nesse filtro ' : ''}em {DateTime.fromISO(day).toFormat('dd/MM/yyyy')}.</Empty> : (
-            <div className="space-y-5">
-              {shiftNames.map((sn) => {
-                const ofShift = list.filter((e) => (e.shift ?? 'Sem turno') === sn);
-                if (!ofShift.length) return null;
-                const byMachine = new Map<string, Entry[]>();
-                for (const e of ofShift) byMachine.set(e.machine, [...(byMachine.get(e.machine) ?? []), e]);
-                const order = (m: string) => { const i = machines.findIndex((x) => x.toUpperCase().replace(/\s+/g, '') === m.toUpperCase().replace(/\s+/g, '')); return i < 0 ? 999 : i; };
-                const groups = [...byMachine.entries()].sort((a, b) => order(a[0]) - order(b[0]));
-                const qty = ofShift.reduce((a, e) => a + e.quantity, 0), exp = ofShift.reduce((a, e) => a + (e.expected ?? 0), 0);
-                return (
-                  <section key={sn}>
-                    <h3 className="mb-2 flex flex-wrap items-baseline gap-x-3 border-b border-gray-200 pb-1.5 text-base font-bold text-gray-900">
-                      {sn}<span className="text-sm font-normal text-gray-500">{groups.length} máquina(s) · {ofShift.length} apontamento(s) · produziu <b className="text-gray-800">{n0(qty)}</b> de {n0(exp)} pç</span>
-                    </h3>
-                    <div className="space-y-2">
-                      {groups.map(([m, es]) => {
-                        const q2 = es.reduce((a, e) => a + e.quantity, 0), e2 = es.reduce((a, e) => a + (e.expected ?? 0), 0);
-                        const bad = es.filter((e) => e.status === 'divergencia' && !e.reason).length;
-                        return (
-                          <details key={m} open={bad > 0} className={cx('rounded-xl border bg-white', bad ? 'border-red-300' : 'border-gray-200')}>
-                            <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
-                              <span className="text-base font-bold text-gray-900">Máq. {m}</span>
-                              <span className="text-sm text-gray-500">{[...new Set(es.map((e) => e.pn))].join(' · ')}</span>
-                              <span className="text-sm text-gray-500">{es.length} hora(s)</span>
-                              <span className="ml-auto flex items-center gap-3 text-sm">
-                                <span className="tabular text-gray-700"><b className="text-gray-900">{n0(q2)}</b> / {n0(e2)} pç</span>
-                                {bad > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">{bad} sem justificativa</span>}
-                              </span>
-                            </summary>
-                            <ul className="space-y-2 border-t border-gray-100 p-3">{es.sort((a, b) => a.start.localeCompare(b.start)).map((e) => <EntryCard key={e.id} e={e} options={options} compact />)}</ul>
-                          </details>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        all.length === 0 ? <Empty>Nenhum apontamento em {DateTime.fromISO(day).toFormat('dd/MM/yyyy')}.</Empty> : <>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-xl border border-gray-200 bg-white px-4 py-3"><div className="text-xs text-gray-500">Produziu / meta</div><div className="text-xl font-bold tabular text-gray-900">{n0(made)} <span className="text-sm font-normal text-gray-500">/ {n0(meta)} pç</span></div></div>
+            <div className="rounded-xl border border-gray-200 bg-white px-4 py-3"><div className="text-xs text-gray-500">Atingimento</div><div className="text-xl font-bold tabular text-gray-900">{meta ? `${Math.round((made / meta) * 100)}%` : '—'}</div></div>
+            <button onClick={() => setOnlyBad((v) => !v)} className={cx('rounded-xl border px-4 py-3 text-left', bad.length ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-white')}>
+              <div className="text-xs text-gray-500">Horas sem justificativa</div><div className={cx('text-xl font-bold tabular', bad.length ? 'text-red-700' : 'text-emerald-700')}>{bad.length || 'Nenhuma'}</div>
+            </button>
+          </div>
+          {d.setup && !d.setup.ok && <p className="flex items-center gap-2 text-sm text-amber-800"><AlertTriangle className="h-4 w-4" />O Controle de Setup não respondeu: setups fora desta conferência.</p>}
+
+          {shiftNames.filter((sn) => !shift || sn === shift).map((sn) => {
+            const ofShift = all.filter((e) => (e.shift ?? 'Sem turno') === sn);
+            if (!ofShift.length) return null;
+            const hours = [...new Set(ofShift.map((e) => hm(e.start)))].sort((a, b) => {
+              const first = shifts0(options, sn);
+              const k = (h: string) => (h < first ? `1${h}` : `0${h}`);
+              return k(a).localeCompare(k(b));
+            });
+            const byMachine = new Map<string, Entry[]>();
+            for (const e of ofShift) byMachine.set(e.machine, [...(byMachine.get(e.machine) ?? []), e]);
+            let rows = [...byMachine.entries()].sort((a, b) => order(a[0]) - order(b[0]));
+            if (onlyBad) rows = rows.filter(([, es]) => es.some((e) => cellOf(e) === 'bad'));
+            const q2 = ofShift.reduce((a, e) => a + e.quantity, 0), m2 = ofShift.reduce((a, e) => a + (e.expected ?? 0), 0);
+            return (
+              <section key={sn} className="rounded-2xl bg-white ring-1 ring-gray-200">
+                <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-100 px-4 py-2.5">
+                  <h3 className="text-base font-bold text-gray-900">{sn}</h3>
+                  <span className="text-sm text-gray-500">{n0(q2)} / {n0(m2)} pç{m2 ? ` · ${Math.round((q2 / m2) * 100)}%` : ''}</span>
+                </header>
+                {rows.length === 0 ? <p className="px-4 py-3 text-sm text-emerald-700">Tudo justificado neste turno.</p> : (
+                  <div className="overflow-x-auto px-2 py-2">
+                    <table className="text-sm">
+                      <thead><tr className="text-[11px] text-gray-500">
+                        <th className="px-2 py-1 text-left font-medium">Máquina</th>
+                        {hours.map((h) => <th key={h} className="px-0.5 py-1 font-medium tabular">{h}</th>)}
+                        <th className="px-2 py-1 text-right font-medium">Feito / meta</th>
+                      </tr></thead>
+                      <tbody>
+                        {rows.map(([m, es]) => {
+                          const tq = es.reduce((a, e) => a + e.quantity, 0), tm = es.reduce((a, e) => a + (e.expected ?? 0), 0);
+                          return (
+                            <tr key={m}>
+                              <td className="whitespace-nowrap px-2 py-0.5 font-bold text-gray-900">{m}</td>
+                              {hours.map((h) => {
+                                const at = es.filter((e) => hm(e.start) === h);
+                                if (!at.length) return <td key={h} className="px-0.5 py-0.5"><div className="h-9 w-12 rounded-md bg-gray-50" /></td>;
+                                const c = at.map(cellOf).sort((x, y) => RANK[y] - RANK[x])[0];
+                                const qty = at.reduce((a, e) => a + e.quantity, 0);
+                                return (
+                                  <td key={h} className="px-0.5 py-0.5">
+                                    <button onClick={() => setOpen(at)} title={`${m} · ${h} · ${CELL[c].label}`}
+                                      className={cx('h-9 w-12 rounded-md text-xs font-semibold tabular transition hover:scale-105', CELL[c].cls)}>{c === 'off' ? '—' : n0(qty)}</button>
+                                  </td>
+                                );
+                              })}
+                              <td className="whitespace-nowrap px-2 py-0.5 text-right tabular text-gray-700"><b className="text-gray-900">{n0(tq)}</b> / {n0(tm)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
+            {(['ok', 'just', 'bad', 'off', 'nostd'] as Cell[]).map((c) => <span key={c} className="flex items-center gap-1.5"><i className={cx('inline-block h-3 w-3 rounded', CELL[c].cls)} />{CELL[c].label}</span>)}
+            <span className="text-gray-400">· toque na hora para ver o detalhe</span>
+          </div>
+        </>
       )}
-    </Card>
+
+      {openNow && (
+        <Modal open wide onClose={() => setOpen(null)} title={`Máquina ${openNow[0].machine} · ${hm(openNow[0].start)}–${hm(openNow[0].end)}`}>
+          <ul className="space-y-3">{openNow.map((e) => <EntryCard key={e.id} e={e} options={options} />)}</ul>
+        </Modal>
+      )}
+    </div>
   );
+}
+
+/** the start time of a shift (to order the hours of the 3º turno across midnight) */
+function shifts0(o: Options, name: string): string {
+  return (o.shifts.find((x: { name: string; start: string }) => x.name === name)?.start as string | undefined) ?? '00:00';
 }
 
 function Totals({ t }: { t: Conference['totals'] }) {
