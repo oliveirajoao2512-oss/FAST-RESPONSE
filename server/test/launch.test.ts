@@ -137,5 +137,19 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     expect(o.body.complements).toEqual([expect.objectContaining({ machine: '17B', ref: os.body.code, source: 'manutencao', min: 15 })]);
     expect(o.body.byMachine[0].losses.find((l: any) => l.key === 'manutencao').min).toBe(35);
   });
+
+  it('OS aberta com a máquina funcionando só conta se o líder marcar', async () => {
+    const prod = await areaId('producao');
+    const h = DateTime.fromISO(start).plus({ hours: 6 });
+    const os = await operador.post('/api/os', { areaId: prod, location: 'maquina', assetRef: '12', component: 'maquina', kind: 'mecanica', machineStopped: false, description: 'Barulho' });
+    expect(os.status).toBe(201);
+    await q(`UPDATE work_orders SET opened_at = $2, finished_at = $3, status = 'finalizada' WHERE id = $1`, [os.body.id, h.plus({ minutes: 10 }).toJSDate(), h.plus({ minutes: 30 }).toJSDate()]);
+    const turno = await lider.get(`/api/producao/teste/turno?date=2026-11-25&shift=2`);
+    expect(turno.body.stops.find((x: any) => x.ref === os.body.code)).toMatchObject({ optional: true, machine: '12' });
+    const r1 = await lider.post('/api/producao/lancamento', { machine: '12', start: h.toISO(), items: [{ pn: '10009990001', good: 40 }] });
+    expect(r1.body.entries[0]).toMatchObject({ stopMin: 0 });
+    const r2 = await lider.post('/api/producao/lancamento', { machine: '12', start: h.toISO(), items: [{ pn: '10009990001', good: 40 }], included: [os.body.code] });
+    expect(r2.body.entries[0]).toMatchObject({ stopMin: 20, status: 'justificada' });
+  });
 });
 

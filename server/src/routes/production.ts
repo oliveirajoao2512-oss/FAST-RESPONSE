@@ -93,7 +93,7 @@ export async function checkPeriod(machine: string, pn: string, start: Date, end:
 }
 
 /** every registered stop on these machines that touches [from, to] */
-export async function loadStops(machines: string[], from: Date, to: Date) {
+export async function loadStops(machines: string[], from: Date, to: Date, opts: { running?: boolean } = {}) {
   const keys = [...new Set(machines.map(machineKey))];
   const byMachine = new Map<string, StopInput[]>(keys.map((k) => [k, []]));
   if (!keys.length) return { byMachine, setup: null as null | { ok: boolean; error: string | null } };
@@ -101,16 +101,17 @@ export async function loadStops(machines: string[], from: Date, to: Date) {
   // double-head machines: the orders of the other head are read too
   const withTwins = [...new Set([...keys, ...keys.map(twinHead).filter((k): k is string => !!k)])];
   const orders = await q<any>(
-    `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, w.component, left(w.description, 80) AS description
+    `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, w.component, w.machine_stopped, left(w.description, 80) AS description
        FROM work_orders w
-      WHERE w.machine_stopped AND w.location_type = 'maquina' AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
+      WHERE (w.machine_stopped OR $4::bool) AND w.location_type IN ('maquina', 'montagem') AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
         AND w.status NOT IN ('cancelada', 'recusada', 'em_analise', 'programada')
-        AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`, [withTwins, from, to]);
+        AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`, [withTwins, from, to, !!opts.running]);
   for (const o of orders) {
     const stop: StopInput = {
       source: o.domain === 'ajuste' ? 'ajuste' : 'manutencao', ref: o.code,
       label: `${o.code} · ${o.description ?? ''}`.trim(),
       start: new Date(o.opened_at).getTime(), end: o.finished_at ? new Date(o.finished_at).getTime() : now,
+      ...(o.machine_stopped ? {} : { optional: true }),
     };
     const own = machineKey(o.asset_ref);
     byMachine.get(own)?.push(stop);
@@ -183,7 +184,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
     const span = rows.length
       ? { a: new Date(Math.min(...rows.map((r) => +new Date(r.period_start)))), b: new Date(Math.max(...rows.map((r) => +new Date(r.period_end)))) }
       : null;
-    const { byMachine, setup } = span ? await loadStops(rows.map((r) => r.machine), span.a, span.b) : { byMachine: new Map(), setup: null };
+    const { byMachine, setup } = span ? await loadStops(rows.map((r) => r.machine), span.a, span.b, { running: true }) : { byMachine: new Map(), setup: null };
 
     const entries = rows.map((r) => {
       const lateStd = late.get(r.id) ?? null;
@@ -191,7 +192,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
       const cavities = r.cavities ?? lateStd?.cavities ?? null;
       const c = checkProduction({
         start: +new Date(r.period_start), end: +new Date(r.period_end), quantity: r.quantity,
-        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: withComplements(r, (byMachine.get(machineKey(r.machine)) ?? []).filter((s: StopInput) => !(r.ignored_stops ?? []).includes(s.ref))),
+        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: withComplements(r, (byMachine.get(machineKey(r.machine)) ?? []).filter((s: StopInput) => !(r.ignored_stops ?? []).includes(s.ref) && (!s.optional || (r.included_stops ?? []).includes(s.ref)))),
         otherStop: r.other_stop_minutes ? { minutes: r.other_stop_minutes, reason: r.other_stop_reason ?? 'Parada sem OS', ref: `informada-${r.id}` } : null,
       });
       return {

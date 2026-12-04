@@ -18,14 +18,14 @@ import { tz } from '../lib/format';
 interface PlanLine { machine: string; pn: string; qty: number | null; operators: number | null; critical: boolean; seq: number | null; note: string | null; startTime: string | null; dueAt: string | null; cycleSeconds: number | null; cavities: number | null }
 interface FullLine { machine: string; pn: string; shifts: number[]; startTime: string | null; dueAt: string | null; cycleSeconds: number | null; cavities: number; op: string | null; qty: (number | null)[]; operators: (number | null)[]; critical: boolean; seq: number | null; note: string | null }
 interface HourRow { machine: string; pn: string; source: string; cycleSeconds: number | null; cavities: number | null; perHour: number | null; critical: boolean; seq: number | null }
-interface Stop { machine: string; source: 'manutencao' | 'ajuste' | 'setup'; ref: string; label: string; start: number; end: number }
+interface Stop { machine: string; source: 'manutencao' | 'ajuste' | 'setup'; ref: string; label: string; start: number; end: number; optional?: boolean }
 interface ShiftData {
   date: string; shift: { index: number; name: string }; start: string; end: string; now: string; current: { date: string; index: number } | null;
   plan: { date: string; uploadedAt: string; by: string; sameDay: boolean } | null;
   machines: { code: string; key: string }[]; assemblies: { code: string; key: string }[];
   planLines: PlanLine[]; fullPlan: FullLine[]; hours: { start: string; rows: HourRow[] }[]; stops: Stop[];
   standards: { machine: string; pn: string; cycleSeconds: number; cavities: number }[];
-  entries: { id: string; machine: string; key: string; pn: string; start: string; good: number; scrap: Record<string, number>; stops: Record<string, number>; extra?: Record<string, number>; ignored: string[]; noProgram: boolean; origin: string }[];
+  entries: { id: string; machine: string; key: string; pn: string; start: string; good: number; scrap: Record<string, number>; stops: Record<string, number>; extra?: Record<string, number>; included?: string[]; ignored: string[]; noProgram: boolean; origin: string }[];
   told: { key: string; pn: string; cycle: number | null; cavities: number }[];
 }
 
@@ -49,7 +49,7 @@ const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['
 
 // ---------------------------------------------------------------- test entries (browser only)
 interface PnEntry { pn: string; good: string; scrap: Record<string, number> }
-interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string; extra?: Record<string, number> }
+interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string; extra?: Record<string, number>; included?: string[] }
 interface Local { entries: Record<string, Entry>; told: Record<string, { pn: string; cycle: number; cav: number }>; crew: number | null }
 interface Actions {
   launch: (code: string, start: string, e: Entry, lines: Line[]) => Promise<void>;
@@ -64,7 +64,7 @@ function fromServer(d: ShiftData, extraTold: Local['told'], crew: number | null)
     const h = d.hours.findIndex((hh) => +new Date(hh.start) === +new Date(x.start));
     if (h < 0) continue;
     const k = ekey(h, x.machine);
-    const cur = entries[k] ?? { pns: [], stops: Object.fromEntries(Object.entries(x.stops).map(([c, v]) => [Number(c), v])), extra: x.extra ?? {}, ignored: x.ignored, noProgram: x.noProgram, at: x.start };
+    const cur = entries[k] ?? { pns: [], stops: Object.fromEntries(Object.entries(x.stops).map(([c, v]) => [Number(c), v])), extra: x.extra ?? {}, included: x.included ?? [], ignored: x.ignored, noProgram: x.noProgram, at: x.start };
     if (!x.noProgram) cur.pns.push({ pn: x.pn, good: String(x.good), scrap: x.scrap });
     entries[k] = cur;
   }
@@ -143,7 +143,7 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
   const act: Actions = {
     launch: async (code, start, e, lines) => {
       await post('/api/producao/lancamento', {
-        machine: code, start, noProgram: e.noProgram, ignored: e.ignored, extra: e.extra ?? {},
+        machine: code, start, noProgram: e.noProgram, ignored: e.ignored, extra: e.extra ?? {}, included: e.included ?? [],
         stops: Object.fromEntries(Object.entries(e.stops).filter(([c, v]) => c === '10' || c === '11' || Number(v) > 0).map(([c, v]) => [c, c === '10' ? 1 : c === '11' ? Math.max(1, Number(v) || 0) : v])),
         items: lines.map((l, i) => ({ pn: l.pn, good: Number(e.pns[i]?.good) || 0, scrap: e.pns[i]?.scrap ?? {}, cycleSeconds: l.told ? l.cycle : undefined, cavities: l.told ? l.cav : undefined })),
       });
@@ -364,7 +364,7 @@ function LaunchView({ d, local, act }: { d: ShiftData; local: Local; act: Action
         <h2 className="mb-2 text-sm font-semibold text-gray-700">2. Toque na máquina · {h ? hourLabel(h.start) : ''}</h2>
         {inPlan.length === 0 ? <Empty>Nenhuma máquina no plano nesta hora.</Empty> : (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-            {inPlan.map((m) => <MachineCard key={m.key} code={m.code} lines={linesOf(m.code)} entry={done(m.code)} stopMin={coveredMin(d.stops.filter((s) => s.machine === m.key), +new Date(h.start), +new Date(h.start) + 3600_000)} onClick={() => setOpen(m.code)} />)}
+            {inPlan.map((m) => <MachineCard key={m.key} code={m.code} lines={linesOf(m.code)} entry={done(m.code)} stopMin={coveredMin(d.stops.filter((s) => s.machine === m.key && !s.optional), +new Date(h.start), +new Date(h.start) + 3600_000)} onClick={() => setOpen(m.code)} />)}
           </div>
         )}
       </section>
@@ -429,7 +429,9 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
   const defects = isAssembly ? DEFECTS_MONTAGEM : DEFECTS_SOPRO;
 
   const found = d.stops.filter((s) => s.machine === mk(code) && s.end > a && s.start < b);
-  const used = found.filter((s) => !e.ignored.includes(s.ref));
+  // an order opened with the machine running counts only when the leader ticks it
+  const isOn = (s: { ref: string; optional?: boolean }) => (s.optional ? (e.included ?? []).includes(s.ref) : !e.ignored.includes(s.ref));
+  const used = found.filter(isOn);
   // the leader's complement of an order runs right after it closed (or from the hour's start), as the server counts it
   const complements = used.flatMap((s) => {
     const min = e.extra?.[s.ref] ?? 0;
@@ -530,12 +532,15 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
           <h3 className="text-sm font-semibold text-gray-900">Paradas nesta hora{lines.length > 1 && <span className="font-normal text-gray-500"> · valem para todos os PNs</span>}</h3>
           <div className="mt-2 space-y-2">
             {found.length === 0 ? <p className="text-sm text-gray-500">O sistema não achou OS, OA nem setup com a máquina parada nesta hora.</p> : found.map((s) => {
-              const on = !e.ignored.includes(s.ref);
+              const on = isOn(s);
+              const toggle = () => s.optional
+                ? setE({ ...e, included: on ? (e.included ?? []).filter((r) => r !== s.ref) : [...(e.included ?? []), s.ref] })
+                : setE({ ...e, ignored: on ? [...e.ignored, s.ref] : e.ignored.filter((r) => r !== s.ref) });
               return (
                 <div key={s.ref} className="space-y-1.5">
                 <label className={cx('flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2', on ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white opacity-70')}>
-                  <input type="checkbox" className="h-5 w-5 accent-amber-600" checked={on} onChange={() => setE({ ...e, ignored: on ? [...e.ignored, s.ref] : e.ignored.filter((r) => r !== s.ref) })} />
-                  <span className="flex-1 text-sm"><b>{s.source === 'setup' ? 'Setup' : s.source === 'ajuste' ? 'OA' : 'OS'} · {coveredMin([s], a, b)} min</b><span className="block text-xs text-gray-600">{s.label} · {DateTime.fromMillis(s.start).setZone(tz()).toFormat('HH:mm')}–{s.end >= Date.now() - 60_000 ? 'aberta' : DateTime.fromMillis(s.end).setZone(tz()).toFormat('HH:mm')}</span></span>
+                  <input type="checkbox" className="h-5 w-5 accent-amber-600" checked={on} onChange={toggle} />
+                  <span className="flex-1 text-sm"><b>{s.source === 'setup' ? 'Setup' : s.source === 'ajuste' ? 'OA' : 'OS'} · {coveredMin([s], a, b)} min</b><span className="block text-xs text-gray-600">{s.label} · {DateTime.fromMillis(s.start).setZone(tz()).toFormat('HH:mm')}–{s.end >= Date.now() - 60_000 ? 'aberta' : DateTime.fromMillis(s.end).setZone(tz()).toFormat('HH:mm')}</span>{s.optional && <span className="block text-xs font-medium text-amber-800">Aberta com a máquina funcionando: marque se a máquina parou.</span>}</span>
                   <span className="text-xs font-medium text-gray-600">{on ? 'conta' : 'não conta'}</span>
                 </label>
                 {on && s.source !== 'setup' && (extraOf(s.ref) > 0 ? (

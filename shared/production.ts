@@ -45,7 +45,7 @@ export const OTHER_STOP_REASONS = OTHER_STOP_GROUPS.flatMap((g) => g.reasons);
  */
 export const NO_PROGRAM_REASON = 'Máquina sem programação';
 
-export interface StopInput { source: StopSource; ref: string; label: string; start: number; end: number }
+export interface StopInput { source: StopSource; ref: string; label: string; start: number; end: number; /** OS/OA opened with the machine running: counts only when the leader ticks it */ optional?: boolean }
 export interface StopInPeriod extends StopInput {
   /** minutes of this stop inside the period */
   minutes: number;

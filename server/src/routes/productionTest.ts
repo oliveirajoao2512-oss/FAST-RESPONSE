@@ -94,7 +94,7 @@ export async function productionTestRoutes(app: FastifyInstance) {
 
     // the real stops of the shift (OS/OA with the machine stopped, setups); the screen cuts them per hour
     const all = [...lists.maquina, ...lists.montagem].map((m) => m.code);
-    const { byMachine, setup } = await loadStops(all, from.toJSDate(), to.toJSDate());
+    const { byMachine, setup } = await loadStops(all, from.toJSDate(), to.toJSDate(), { running: true });
     const stops = [...byMachine.entries()].flatMap(([key, list]) => list.map((s) => ({ machine: key, ...s })));
 
     const standards = await q<{ machine: string; pn: string; cycleSeconds: number; cavities: number }>(
@@ -102,11 +102,11 @@ export async function productionTestRoutes(app: FastifyInstance) {
 
     // what was already launched in the shift (any screen), to show and to correct
     const launched = await q<any>(
-      `SELECT id, machine, pn, period_start, quantity, scrap_codes, stop_codes, stop_extra, ignored_stops, no_program, origin, other_stop_reason, scrap_pieces, leader_id
+      `SELECT id, machine, pn, period_start, quantity, scrap_codes, stop_codes, stop_extra, ignored_stops, included_stops, no_program, origin, other_stop_reason, scrap_pieces, leader_id
          FROM production_entries WHERE period_start >= $1 AND period_start < $2 ORDER BY period_start, created_at`, [from.toJSDate(), to.toJSDate()]);
     const entries = launched.map((e) => ({
       id: e.id, machine: e.machine, key: machineKey(e.machine), pn: e.pn, start: new Date(e.period_start).toISOString(), good: e.quantity,
-      scrap: e.scrap_codes ?? (e.scrap_pieces ? { '?': e.scrap_pieces } : {}), stops: e.stop_codes ?? {}, extra: e.stop_extra ?? {}, ignored: e.ignored_stops ?? [],
+      scrap: e.scrap_codes ?? (e.scrap_pieces ? { '?': e.scrap_pieces } : {}), stops: e.stop_codes ?? {}, extra: e.stop_extra ?? {}, ignored: e.ignored_stops ?? [], included: e.included_stops ?? [],
       noProgram: e.no_program || e.other_stop_reason === NO_PROGRAM_REASON, origin: e.origin,
     }));
     // a machine out of the plan keeps the PN the leader told until a setup changes it: the last launch of the last 24 h
@@ -143,6 +143,8 @@ const launchSchema = z.object({
   ignored: z.array(z.string().max(80)).max(20).default([]),
   /** minutes the leader adds to an order of this hour (ref → min) */
   extra: z.record(z.string().max(80), z.coerce.number().int().min(0).max(60)).default({}),
+  /** OS/OA opened with the machine running that the leader says did stop the machine */
+  included: z.array(z.string().max(80)).max(20).default([]),
 });
 
 export async function productionLaunchRoutes(app: FastifyInstance) {
@@ -213,7 +215,7 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
           b.noProgram ? 0 : offOee, b.noProgram ? 60 : inOeeMin || null, b.noProgram ? NO_PROGRAM_REASON : stopReason,
           gapKind, scrapTotal || null, reasonText,
           JSON.stringify(scrap), scrapList, JSON.stringify(b.noProgram ? {} : stops), b.ignored, b.noProgram,
-          b.noProgram || !extraMin ? null : JSON.stringify(extra),
+          b.noProgram || !extraMin ? null : JSON.stringify(extra), b.noProgram ? [] : b.included,
         ];
         if (ex) {
           await q(`UPDATE production_entries SET shift = $3, quantity = $6, cycle_seconds = $7, cavities = $8, standard_machine = $9,
@@ -221,17 +223,17 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
                      other_stop_minutes = $12, other_stop_reason = $13, gap_kind = $14, scrap_pieces = $15,
                      gap_reason = $16, gap_reason_by = CASE WHEN $16::text IS NULL THEN NULL ELSE $10::uuid END, gap_reason_at = CASE WHEN $16::text IS NULL THEN NULL ELSE now() END,
                      scrap_codes = $17, scrap_list = $18, stop_codes = $19, ignored_stops = $20, no_program = $21, origin = 'lancamento',
-                     stop_extra = $22
-                    WHERE id = $23 AND upper(replace(machine, ' ', '')) = upper(replace($1, ' ', '')) AND upper(pn) = upper($2) AND period_start = $4 AND period_end = $5`,
+                     stop_extra = $22, included_stops = $23
+                    WHERE id = $24 AND upper(replace(machine, ' ', '')) = upper(replace($1, ' ', '')) AND upper(pn) = upper($2) AND period_start = $4 AND period_end = $5`,
             [...vals, ex.id], db);
           ids.push(ex.id);
         } else {
           const row = await one<{ id: string }>(
             `INSERT INTO production_entries (machine, pn, shift, period_start, period_end, quantity, cycle_seconds, cavities, standard_machine, leader_id,
                break_minutes, other_stop_minutes, other_stop_reason, gap_kind, scrap_pieces, gap_reason, gap_reason_by, gap_reason_at,
-               scrap_codes, scrap_list, stop_codes, ignored_stops, no_program, origin, stop_extra)
+               scrap_codes, scrap_list, stop_codes, ignored_stops, no_program, origin, stop_extra, included_stops)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, CASE WHEN $16::text IS NULL THEN NULL ELSE $10::uuid END, CASE WHEN $16::text IS NULL THEN NULL ELSE now() END,
-               $17,$18,$19,$20,$21,'lancamento',$22) RETURNING id`, vals, db);
+               $17,$18,$19,$20,$21,'lancamento',$22,$23) RETURNING id`, vals, db);
           ids.push(row!.id);
         }
       }
