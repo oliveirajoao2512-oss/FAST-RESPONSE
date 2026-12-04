@@ -422,6 +422,21 @@ function PeriodBar({ e }: { e: Entry }) {
   );
 }
 
+/** the reason of an explained gap in a few words (João, 04/12/2026: "mostre o motivo" instead of "Diferença justificada") */
+function whyText(e: Entry) {
+  const parts: string[] = [];
+  // minutes per kind: an order and the leader's complement of it add up under one name
+  const by = new Map<string, number>();
+  for (const st of e.stops) if (st.minutes > 0) {
+    const k = st.source === 'outro' ? st.label : st.sourceLabel;
+    by.set(k, (by.get(k) ?? 0) + st.minutes);
+  }
+  for (const [k, m] of by) parts.push(`${k} ${min(m)}`);
+  if (!e.stops.some((st) => st.source === 'outro') && e.otherStopMinutes && e.otherStopReason) parts.push(`${e.otherStopReason} ${min(e.otherStopMinutes)}`);
+  if (e.reason) parts.push(e.reason);
+  else if (e.scrapPieces) parts.push(`refugo ${n0(e.scrapPieces)} pç`);
+  return [...new Set(parts)].join(' · ');
+}
 function EntryCard({ e, options, compact }: { e: Entry; options: Options; compact?: boolean }) {
   const [open, setOpen] = useState(e.status === 'divergencia' && (!compact || !e.reason));
   const [editing, setEditing] = useState(false);
@@ -435,7 +450,7 @@ function EntryCard({ e, options, compact }: { e: Entry; options: Options; compac
         <span className="ml-auto flex items-center gap-3">
           <span className="text-sm tabular text-gray-700"><b className="text-gray-900">{n0(e.quantity)}</b> / {n0(e.expected)} pç</span>
           {e.aboveStandard && <span className="whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-300" title="Produção acima do que o ciclo padrão permite">acima do ciclo</span>}
-          <StatusTag s={e.status} />
+          {e.status === 'justificada' && whyText(e) ? <span className="max-w-[28rem] rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-300">{whyText(e)}</span> : <StatusTag s={e.status} />}
           <ChevronDown className={cx('h-4 w-4 text-gray-400 transition-transform', open && 'rotate-180')} />
         </span>
       </button>
