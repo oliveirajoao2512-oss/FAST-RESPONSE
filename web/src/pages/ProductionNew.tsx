@@ -6,6 +6,7 @@ import { Button, cx, Empty, ErrorBox, Input, Modal, Segmented, Spinner } from '.
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useStaff } from './ProductionStaff';
 import { tz } from '../lib/format';
+import { placeComplement } from '@shared/production';
 
 /**
  * Novo apontamento (João, 03/12/2026; official the same afternoon). Reads the real plan, setups and OS/OA of the shift;
@@ -435,12 +436,11 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
   const isOn = (s: { ref: string; optional?: boolean }) => (s.optional ? (e.included ?? []).includes(s.ref) : !e.ignored.includes(s.ref));
   const used = found.filter(isOn);
   // the leader's complement of an order runs right after it closed (or from the hour's start), as the server counts it
-  const complements = used.flatMap((s) => {
+  const complements: { start: number; end: number }[] = [];
+  for (const s of used) {
     const min = e.extra?.[s.ref] ?? 0;
-    if (!(min > 0)) return [];
-    const st = Math.min(Math.max(s.end, a), b);
-    return [{ start: st, end: Math.min(st + min * 60_000, b) }];
-  });
+    if (min > 0) for (const [start, end] of placeComplement([...used, ...complements], a, b, s.end, min)) complements.push({ start, end });
+  }
   const autoMin = coveredMin([...used, ...complements], a, b);
   const bal = balance(lines, e, autoMin);
   const ready = lines.length > 0 && bal.every((x) => x.state === 'ok' || x.state === 'justificado') && !bal[0]?.overflow;

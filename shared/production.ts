@@ -323,6 +323,27 @@ export function twinHead(key: string): string | null {
   return m && DOUBLE_HEADS.includes(m[1]) ? `${m[1]}${m[2] === 'A' ? 'B' : 'A'}` : null;
 }
 /** a leader's complement of an order's time inside one hour (the order closed earlier than the machine came back) */
+/**
+ * Where the leader's complement of an order sits in the hour (João, 04/12/2026: OA closed at 08:56, the leader adds
+ * 13 min and the hour must count all of them): in free minutes of the hour [a, b), first right after the order closed,
+ * then going back from there, never on top of another stop of the hour. Returns the pieces as [start, end] in ms.
+ */
+export function placeComplement(busy: { start: number; end: number }[], a: number, b: number, from: number, minutes: number): [number, number][] {
+  const step = 60_000;
+  let left = Math.round(minutes) * step;
+  const free = (t: number) => !busy.some((x) => x.start < t + step && x.end > t);
+  const slots: number[] = [];
+  const at = Math.min(Math.max(from, a), b);
+  for (let t = at; t + step <= b && left > 0; t += step) if (free(t)) { slots.push(t); left -= step; }
+  for (let t = at - step; t >= a && left > 0; t -= step) if (free(t)) { slots.push(t); left -= step; }
+  slots.sort((x, y) => x - y);
+  const out: [number, number][] = [];
+  for (const t of slots) {
+    const last = out[out.length - 1];
+    if (last && last[1] === t) last[1] = t + step; else out.push([t, t + step]);
+  }
+  return out;
+}
 export const COMPLEMENT_SUFFIX = '#lider';
 export const SLOW_CYCLE_CODE = 10;
 export const SLOW_CYCLE_REASON = '10 Máquina não atinge o ciclo';

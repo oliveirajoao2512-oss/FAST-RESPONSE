@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, COMPLEMENT_SUFFIX, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, canViewProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  addOee, COMPLEMENT_SUFFIX, placeComplement, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, canViewProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
@@ -164,8 +164,8 @@ export function offOeeSplit(e: { start: string | Date; end: string | Date; stopC
 }
 
 /**
- * The leader's complement of an order (João, 04/12/2026): the minutes run right after the order closed (or from the start
- * of the hour), inside the hour, with the order's own source, so an adjustment stays an adjustment.
+ * The leader's complement of an order (João, 04/12/2026): its minutes fill free time of the hour, right after the order
+ * closed and then before it (placeComplement), with the order's own source, so an adjustment stays an adjustment.
  */
 function withComplements(r: any, stops: StopInput[]): StopInput[] {
   const extra = (r.stop_extra ?? {}) as Record<string, number>;
@@ -174,9 +174,9 @@ function withComplements(r: any, stops: StopInput[]): StopInput[] {
   for (const [ref, min] of Object.entries(extra)) {
     const s = stops.find((x) => x.ref === ref);
     if (!s || !(min > 0)) continue;
-    const start = Math.min(Math.max(s.end, a), b);
-    const end = Math.min(start + min * 60_000, b);
-    if (end > start) out.push({ source: s.source, ref: `${ref}${COMPLEMENT_SUFFIX}`, label: `${s.label} · complemento do líder +${min} min`, start, end });
+    for (const [start, end] of placeComplement(out, a, b, s.end, min)) {
+      out.push({ source: s.source, ref: `${ref}${COMPLEMENT_SUFFIX}`, label: `${s.label} · complemento do líder +${min} min`, start, end });
+    }
   }
   return out;
 }
