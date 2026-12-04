@@ -56,9 +56,11 @@ const standardSchema = z.object({
 
 /** the standard for machine + PN; when that machine has none, the one of another machine running the same PN */
 export async function findStandard(machine: string, pn: string, db?: Db) {
+  // exact PN first; then the same PN without its revision letter (the setup app writes 10001050001 for 10001050001B)
   const rows = await q<{ machine: string; cycle_seconds: number; cavities: number }>(
-    `SELECT machine, cycle_seconds::float AS cycle_seconds, cavities FROM production_standards WHERE upper(pn) = upper($1)
-      ORDER BY (upper(replace(machine, ' ', '')) = $2) DESC, updated_at DESC`, [pn, machineKey(machine)], db);
+    `SELECT machine, cycle_seconds::float AS cycle_seconds, cavities FROM production_standards
+      WHERE upper(pn) = upper($1) OR regexp_replace(upper(pn), '^([0-9]{8,})[A-Z]{1,2}$', '\\1') = regexp_replace(upper($1), '^([0-9]{8,})[A-Z]{1,2}$', '\\1')
+      ORDER BY (upper(pn) = upper($1)) DESC, (upper(replace(machine, ' ', '')) = $2) DESC, updated_at DESC`, [pn, machineKey(machine)], db);
   const r = rows[0];
   if (!r) return null;
   return { cycleSeconds: r.cycle_seconds, cavities: r.cavities, sameMachine: machineKey(r.machine) === machineKey(machine), machine: r.machine };

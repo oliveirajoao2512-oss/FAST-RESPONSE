@@ -106,7 +106,9 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const pn = normalizePn(s.pn);
     const planned = byMachine.get(code) ?? [];
     const info = { status: s.status, startedAt: s.startedAt, user: s.user };
-    if (pn && !planned.some((r) => r.pn === pn)) {
+    // the setup app leaves out the revision letter: 10001050001 is the planned 10001050001B
+    const base = (x: string) => x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
+    if (pn && !planned.some((r) => r.pn === pn || base(r.pn) === base(pn))) {
       byMachine.set(code, [{ machine: code, pn, source: 'setup', op: null, setup: info, cycleSeconds: null, cavities: null, perHour: null }]);
     } else if (s.status !== 'Finalizado' && planned.length) {
       for (const r of planned) r.setup = info;
