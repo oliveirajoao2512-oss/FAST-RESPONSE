@@ -299,8 +299,11 @@ export const LAUNCH_STOP_CODES = [
   { code: 8, name: 'Falta de mão de obra', oee: true },
   { code: 9, name: 'Falta de matéria-prima', oee: true },
   // no minutes (João, 04/12/2026): what is missing in the hour becomes performance loss ("perda de ritmo")
-  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: true },
+  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: 'ritmo' },
+  // João, 04/12/2026: spare parts (PA) often run with worn tooling; what is missing leaves the planned time, not the OEE
+  { code: 11, name: 'Itens PA (reposição)', oee: false, auto: 'fora' },
 ] as const;
+export const PA_CODE = 11;
 export const SLOW_CYCLE_CODE = 10;
 export const SLOW_CYCLE_REASON = '10 Máquina não atinge o ciclo';
 /** scrap letters: list 1 for the blow-moulding machines, list 2 for the assembly lines */

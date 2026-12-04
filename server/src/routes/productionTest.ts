@@ -139,7 +139,7 @@ const launchSchema = z.object({
     cycleSeconds: z.coerce.number().positive().max(36_000).optional().nullable(),
     cavities: z.coerce.number().int().min(1).max(64).optional().nullable(),
   })).max(6).default([]),
-  stops: z.record(z.string().regex(/^([2-9]|10)$/), z.coerce.number().int().min(0).max(60)).default({}),
+  stops: z.record(z.string().regex(/^([2-9]|1[01])$/), z.coerce.number().int().min(0).max(60)).default({}),
   ignored: z.array(z.string().max(80)).max(20).default([]),
 });
 

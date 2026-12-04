@@ -102,4 +102,14 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     expect(miss.map((m) => DateTime.fromISO(m.start).setZone(zone).toFormat('HH:mm'))).toEqual(launched6 ? ['07:00'] : ['06:00', '07:00']);
     expect(miss[0]).toMatchObject({ machine: '12', shift: shifts[0].name });
   });
+
+  it('código 11 itens PA: o que falta sai do tempo planejado (fora do OEE)', async () => {
+    const s5 = DateTime.fromISO(start).plus({ hours: 4 }).toISO()!;
+    const r = await lider.post('/api/producao/lancamento', { machine: '12', start: s5, items: [{ pn: '10009990001', good: 40 }], stops: { 11: 20 } });
+    expect(r.status).toBe(201);
+    expect(r.body.entries[0]).toMatchObject({ breakMin: 20, plannedMin: 40, stopMin: 0, status: 'meta' });
+    const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=12`);
+    expect(o.body.offOeeByReason).toEqual(expect.arrayContaining([{ reason: '11 Itens PA (reposição)', min: 20 }]));
+  });
 });
+

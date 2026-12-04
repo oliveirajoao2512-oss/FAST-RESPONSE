@@ -417,7 +417,7 @@ const codeLabel = (c: { code: number; name: string }) => `${String(c.code).padSt
 function stopsOf(e: LogEntry): string[] {
   const out: string[] = [];
   const codes = LAUNCH_STOP_CODES.filter((c) => (e.stopCodes?.[c.code] ?? 0) > 0);
-  if (codes.length) for (const c of codes) out.push('auto' in c ? `${codeLabel(c)} (falta vira perda de ritmo)` : `${codeLabel(c)} ${e.stopCodes![c.code]} min${c.oee ? '' : ' (fora do OEE)'}`);
+  if (codes.length) for (const c of codes) out.push('auto' in c && c.auto === 'ritmo' ? `${codeLabel(c)} (falta vira perda de ritmo)` : `${codeLabel(c)} ${e.stopCodes![c.code]} min${c.oee ? '' : ' (fora do OEE)'}`);
   else if (e.breakMin) out.push(`Refeição / pausa ${Math.round(e.breakMin)} min (fora do OEE)`);
   for (const s of e.stops) {
     if (s.minutes < 0.5) continue;

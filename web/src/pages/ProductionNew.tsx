@@ -39,7 +39,8 @@ const STOP_CODES = [
   { code: 7, name: 'Try out', oee: false },
   { code: 8, name: 'Falta de mão de obra', oee: true },
   { code: 9, name: 'Falta de matéria-prima', oee: true },
-  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: true },
+  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: 'ritmo', hint: 'o que faltar vira perda de ritmo' },
+  { code: 11, name: 'Itens PA (reposição)', oee: false, auto: 'fora', hint: 'o que faltar sai do OEE' },
 ] as const;
 const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
 const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];
@@ -97,9 +98,10 @@ function coveredMin(list: { start: number; end: number }[], a: number, b: number
 /** the hour's balance for each PN: meta (without the meal) = good + scrap + pieces lost in stops + what is missing */
 function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number) {
   const meal = Number(e.stops[2]) || 0;
-  const coded = Object.entries(e.stops).filter(([c]) => c !== '2' && c !== '10').reduce((a, [, v]) => a + (Number(v) || 0), 0);
-  // code 10: the machine ran slower than the cycle; whatever is missing is explained as rhythm, no minutes asked
-  const slowMark = e.stops[10] != null;
+  const coded = Object.entries(e.stops).filter(([c]) => c !== '2' && c !== '10' && c !== '11').reduce((a, [, v]) => a + (Number(v) || 0), 0);
+  // code 10: the machine ran slower than the cycle; code 11: PA item (worn tooling). Whatever is missing is explained,
+  // no minutes asked: 10 as rhythm loss (in the OEE), 11 as time out of the OEE
+  const slowMark = e.stops[10] != null || e.stops[11] != null;
   const stopMin = Math.min(60 - meal, autoMin + coded);
   return lines.map((l, i) => {
     const p = e.pns[i] ?? { good: '', scrap: {} };
@@ -112,9 +114,11 @@ function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number
     const slow = slowMark ? gap : 0;
     const missing = gap - slow;
     const state = !l.perHour ? 'sem_ciclo' : p.good === '' ? 'vazio' : good >= meta ? 'ok' : missing === 0 ? 'justificado' : 'falta';
-    return { pn: l.pn, meta, good, scrap, lost, slow, missing, state, stopMin, meal, overflow: autoMin + coded + meal > 60 };
+    return { pn: l.pn, meta, good, scrap, lost, slow, missing, state, stopMin, meal, rate, overflow: autoMin + coded + meal > 60, pa: e.stops[11] != null };
   });
 }
+/** minutes a PA hour leaves out of the OEE: the slowest PN's missing pieces at its rate (rounded up) */
+const paMinutes = (bal: ReturnType<typeof balance>) => Math.min(60, Math.max(0, ...bal.map((x) => (x.rate > 0 ? Math.ceil(x.slow / x.rate) : 0))));
 
 // ---------------------------------------------------------------- page
 export type NewTab = 'plano' | 'lancar';
@@ -138,7 +142,7 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
     launch: async (code, start, e, lines) => {
       await post('/api/producao/lancamento', {
         machine: code, start, noProgram: e.noProgram, ignored: e.ignored,
-        stops: Object.fromEntries(Object.entries(e.stops).filter(([c, v]) => c === '10' || Number(v) > 0).map(([c, v]) => [c, c === '10' ? 1 : v])),
+        stops: Object.fromEntries(Object.entries(e.stops).filter(([c, v]) => c === '10' || c === '11' || Number(v) > 0).map(([c, v]) => [c, c === '10' ? 1 : c === '11' ? Math.max(1, Number(v) || 0) : v])),
         items: lines.map((l, i) => ({ pn: l.pn, good: Number(e.pns[i]?.good) || 0, scrap: e.pns[i]?.scrap ?? {}, cycleSeconds: l.told ? l.cycle : undefined, cavities: l.told ? l.cav : undefined })),
       });
       await q.refetch();
@@ -430,7 +434,9 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
 
   const finish = async (entry: Entry) => {
     setBusy(true); setErr(null);
-    try { await act.launch(code, h.start, entry, lines); onClose(); } catch (x) { setErr(errorMessage(x)); } finally { setBusy(false); }
+    // code 11: the minutes out of the OEE are what the missing pieces take at the cycle, worked out here
+    const sent = entry.stops[11] != null ? { ...entry, stops: { ...entry.stops, 11: Math.max(1, paMinutes(bal)) } } : entry;
+    try { await act.launch(code, h.start, sent, lines); onClose(); } catch (x) { setErr(errorMessage(x)); } finally { setBusy(false); }
   };
   const future = a + 3600_000 > Date.now() + 10 * 60_000;
   const setPn = (i: number, p: Partial<PnEntry>) => setE({ ...e, pns: e.pns.map((x, j) => (j === i ? { ...x, ...p } : x)) });
@@ -526,7 +532,7 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
               const active = v != null;
               if (active && 'auto' in c) return (
                 <span key={c.code} className="flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 py-1 pl-2 pr-1 text-sm">
-                  <b>{c.code}</b>{c.name}<span className="text-xs text-gray-500">· o que faltar vira perda de ritmo</span>
+                  <b>{c.code}</b>{c.name}<span className="text-xs text-gray-500">· {c.hint}</span>
                   <button aria-label={`Tirar ${c.name}`} className="rounded p-0.5 hover:bg-brand-100" onClick={() => { const { [c.code]: _, ...rest } = e.stops; setE({ ...e, stops: rest }); }}><X className="h-4 w-4" /></button>
                 </span>
               );
@@ -540,7 +546,11 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
                   <button aria-label={`Tirar ${c.name}`} className="rounded p-0.5 hover:bg-brand-100" onClick={() => { const { [c.code]: _, ...rest } = e.stops; setE({ ...e, stops: rest }); }}><X className="h-4 w-4" /></button>
                 </span>
               ) : (
-                <button key={c.code} onClick={() => setE({ ...e, stops: { ...e.stops, [c.code]: 0 } })}
+                <button key={c.code} onClick={() => {
+                  // 10 and 11 explain the same missing pieces: only one of them
+                  const { 10: _a, 11: _b, ...rest } = e.stops;
+                  setE({ ...e, stops: { ...('auto' in c ? rest : e.stops), [c.code]: 0 } });
+                }}
                   className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm text-gray-700 hover:border-gray-300">
                   <b className="mr-1">{c.code}</b>{c.name}{'hint' in c && c.hint ? <span className="ml-1 text-xs text-gray-400">({c.hint})</span> : !c.oee && <span className="ml-1 text-xs text-gray-400">(fora do OEE)</span>}
                 </button>
@@ -566,13 +576,13 @@ function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; show
         </div>
       </div>
       <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-gray-200">
-        {seg(x.good, 'bg-emerald-500', 'Boas')}{seg(x.scrap, 'bg-red-500', 'Refugo')}{seg(x.lost, 'bg-amber-400', 'Paradas')}{seg(x.slow, 'bg-yellow-300', 'Ciclo lento')}
+        {seg(x.good, 'bg-emerald-500', 'Boas')}{seg(x.scrap, 'bg-red-500', 'Refugo')}{seg(x.lost, 'bg-amber-400', 'Paradas')}{seg(x.slow, 'bg-yellow-300', x.pa ? 'Itens PA' : 'Ciclo lento')}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-4 text-xs text-gray-600">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />boas <b>{x.good}</b></span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />refugo <b>{x.scrap}</b></span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-400" />perdidas em paradas <b>{x.lost}</b> <span className="text-gray-400">({x.stopMin} min)</span></span>
-        {x.slow > 0 && x.state !== 'vazio' && <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-yellow-300" />ciclo lento (código 10) <b>{x.slow}</b></span>}
+        {x.slow > 0 && x.state !== 'vazio' && <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-yellow-300" />{x.pa ? 'itens PA (código 11, fora do OEE)' : 'ciclo lento (código 10)'} <b>{x.slow}</b></span>}
         {x.missing > 0 && x.state !== 'vazio' && <span className="text-red-700">sem motivo <b>{x.missing}</b></span>}
       </div>
     </div>
