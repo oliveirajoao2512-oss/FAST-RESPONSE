@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activeLines, lineFinish, lineStart, mountedAfter, priorityFromNote, setupNeeds, shiftQty, timeToMin } from '../../shared/pcp.js';
 import { one, q } from '../src/db.js';
+import { assemblyOf } from '../src/routes/pcp.js';
 import { roundPlan } from '../src/routes/productionRound.js';
 import { setSetupFetcher } from '../src/services/setups.js';
 import { getConfig } from '../src/settings.js';
@@ -14,6 +15,16 @@ const line = (machine: string, pn: string, shifts: number[], extra: Record<strin
 });
 
 describe('regras do planejamento', () => {
+  it('linha do plano que não é máquina acha a sua montagem', () => {
+    const list = ['0539.01', '492 / 493.01', '10001069614', 'ROBO 1', 'CARBOW'];
+    expect(assemblyOf('MONT', '10001053901', list)).toEqual({ code: '0539.01', created: false });
+    expect(assemblyOf('MONT', '10001049301B', list)).toEqual({ code: '492 / 493.01', created: false });
+    expect(assemblyOf('MONT', '10001069614', list)).toEqual({ code: '10001069614', created: false });
+    expect(assemblyOf('ROBO 01', '8101003039', list)).toEqual({ code: 'ROBO 1', created: false });
+    expect(assemblyOf('MONT', '10001031507', list)).toEqual({ code: '10001031507', created: true });
+    expect(assemblyOf('WIP/HONDA', '10001064808', list)).toEqual({ code: 'WIP/HONDA', created: true });
+  });
+
   it('quantidade do turno como na planilha: peças/hora × horas × 0,82', () => {
     expect(shiftQty(60, 1, 7)).toBe(344.4);
     expect(shiftQty(40, 8, 7)).toBe(4132.8);
@@ -112,11 +123,13 @@ describe('planejamento diário e setup', () => {
 
     const pub = await admin.post(`/api/pcp/programa/publicar?date=${date}`, { items });
     expect(pub.status).toBe(200);
-    expect(pub.body).toMatchObject({ lines: 3, inPlan: 2, setups: { created: 1, total: 1 } });
+    // the assembly line of the plan goes to the leader's launch too (João, 04/12/2026), as a montagem named by its PN
+    expect(pub.body).toMatchObject({ lines: 3, inPlan: 3, newAssemblies: ['10002001708'], setups: { created: 1, total: 1 } });
     // the plan the hour round and the panel read
     const plan = await q<any>(`SELECT i.machine, i.priority, i.planned_qty::float8[] AS qty FROM production_plan_items i JOIN production_plans p ON p.id = i.plan_id
       WHERE p.plan_date = $1 ORDER BY i.machine`, [date]);
-    expect(plan.map((p) => p.machine)).toEqual(['20', '3']);
+    expect(plan.map((p) => p.machine)).toEqual(['10002001708', '20', '3']);
+    expect(await one(`SELECT type, active FROM assets WHERE code = '10002001708'`)).toEqual({ type: 'montagem', active: true });
     expect(plan.find((p) => p.machine === '3')).toMatchObject({ priority: true, qty: [344.4, 344.4, 344.4] });
 
     const board = (await admin.get('/api/setup/quadro')).body;

@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, LAUNCH_STOP_CODES, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  addOee, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
@@ -20,6 +20,7 @@ import { readXlsx, XlsxError } from '../services/xlsx.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 import { placeLists } from './workOrders.js';
+import { missingHours } from '../services/missingHours.js';
 
 /**
  * Conferência de produção, stage 1 (João, 27/11/2026). The leader reports pieces per machine and period; the
@@ -131,7 +132,7 @@ export function otherStopSplit(e: { stops: { source: string; minutes: number }[]
   // the OEE's own minutes (trimmed when the pieces made leave less time stopped), so the codes add up to the bar
   const total = e.oee ? e.oee.stop.outro : e.stops.filter((x) => x.source === 'outro').reduce((a, x) => a + x.minutes, 0);
   if (!total) return [];
-  const codes = LAUNCH_STOP_CODES.filter((c) => c.oee && (e.stopCodes?.[c.code] ?? 0) > 0);
+  const codes = LAUNCH_STOP_CODES.filter((c) => c.oee && !('auto' in c) && (e.stopCodes?.[c.code] ?? 0) > 0);
   const sum = codes.reduce((a, c) => a + e.stopCodes![c.code], 0);
   if (sum) return codes.map((c) => [codeName(c), (total * e.stopCodes![c.code]) / sum]);
   return [[e.otherStopReason ?? 'Sem motivo', total]];
@@ -418,11 +419,11 @@ export async function productionRoutes(app: FastifyInstance) {
     const from = (f.from ? DateTime.fromISO(f.from, { zone }) : today).startOf('day');
     let to = (f.to ? DateTime.fromISO(f.to, { zone }) : from).endOf('day');
     if (to < from) to = from.endOf('day');
-    if (to.diff(from, 'days').days > 92) throw badRequest('Escolha um período de até 3 meses.');
+    if (to.diff(from, 'days').days > 400) throw badRequest('Escolha um período de até 13 meses.');
     const rows = await q<any>(
       `${ENTRY_SQL}
         WHERE e.period_start >= $1 AND e.period_start <= $2 AND ($3::text IS NULL OR upper(replace(e.machine, ' ', '')) = $3)
-          AND ($4::text IS NULL OR e.shift = $4) AND ($5::text IS NULL OR upper(e.pn) = upper($5))
+          AND ($4::text IS NULL OR e.shift = $4) AND ($5::text IS NULL OR strpos(upper(e.pn), upper($5)) > 0)
         ORDER BY e.period_start`,
       [from.toJSDate(), to.toJSDate(), f.machine ? machineKey(f.machine) : null, f.shift || null, f.pn || null]);
     const { entries, setup } = await evaluateEntries(rows, u.id, canEditStandards(u, slug));
@@ -439,6 +440,7 @@ export async function productionRoutes(app: FastifyInstance) {
     const rhythmBy = new Map<string, number>();
     const otherBy = new Map<string, number>();
     const otherByMachine = new Map<string, Map<string, number>>();
+    const rhythmByMachine = new Map<string, Map<string, number>>();
     const offBy = new Map<string, number>();
     const offByMachine = new Map<string, Map<string, number>>();
     let noStandard = 0;
@@ -471,7 +473,26 @@ export async function productionRoutes(app: FastifyInstance) {
       }
       if (e.status === 'divergencia' && !e.reason && !e.gapKind && e.unjustifiedPieces) scrapBy.set('Sem defeito informado', (scrapBy.get('Sem defeito informado') ?? 0) + e.unjustifiedPieces);
       if (e.gapKind === 'refugo' && e.scrapPieces) scrapBy.set(e.reason ?? 'Sem motivo', (scrapBy.get(e.reason ?? 'Sem motivo') ?? 0) + e.scrapPieces);
-      if (e.gapKind !== 'refugo' && e.reason && e.status === 'divergencia') rhythmBy.set(e.reason, (rhythmBy.get(e.reason) ?? 0) + (e.unjustifiedMin ?? 0));
+      if (e.stopCodes?.[SLOW_CYCLE_CODE]) {
+        // code 10: the hour's rhythm loss is the slow cycle
+        const mm = rhythmByMachine.get(e.machine) ?? rhythmByMachine.set(e.machine, new Map()).get(e.machine)!;
+        rhythmBy.set(SLOW_CYCLE_REASON, (rhythmBy.get(SLOW_CYCLE_REASON) ?? 0) + e.oee.rhythmMin);
+        mm.set(SLOW_CYCLE_REASON, (mm.get(SLOW_CYCLE_REASON) ?? 0) + e.oee.rhythmMin);
+      } else if (e.gapKind !== 'refugo' && e.reason && e.status === 'divergencia') rhythmBy.set(e.reason, (rhythmBy.get(e.reason) ?? 0) + (e.unjustifiedMin ?? 0));
+    }
+    // planned hours nobody launched: planned time with nothing made (availability loss "Hora planejada não lançada")
+    const units = await placeLists(['maquina', 'montagem']);
+    const missing = await missingHours({
+      from, to, zone, shifts, units: [...units.maquina, ...units.montagem].map((m) => m.code),
+      machine: f.machine || null, shift: f.shift || null, pn: f.pn || null,
+    });
+    const addMissing = (t: OeeSum) => { t.plannedMin += 60; t.missingMin += 60; };
+    for (const m of missing) {
+      addMissing(total);
+      addMissing(groups.machine.get(m.machine) ?? groups.machine.set(m.machine, emptyOee()).get(m.machine)!);
+      addMissing(groups.shift.get(m.shift) ?? groups.shift.set(m.shift, emptyOee()).get(m.shift)!);
+      const bk = bucketOf(m.start);
+      addMissing(groups.bucket.get(bk) ?? groups.bucket.set(bk, emptyOee()).get(bk)!);
     }
     const r1 = (n: number) => Math.round(n * 10) / 10;
     const pack = (k: string, t: OeeSum) => ({
@@ -480,7 +501,7 @@ export async function productionRoutes(app: FastifyInstance) {
     });
     const losses = (t: OeeSum) => ([
       ['manutencao', t.stop.manutencao], ['ajuste', t.stop.ajuste], ['setup', t.stop.setup], ['outro', t.stop.outro],
-      ['refugo', t.scrapMin], ['ritmo', t.rhythmMin], ['pendente', t.pendingMin],
+      ['refugo', t.scrapMin], ['ritmo', t.rhythmMin], ['pendente', t.pendingMin], ['nao_lancado', t.missingMin],
     ] as [LossKey, number][]).map(([key, m]) => ({ key, label: LOSS_LABEL[key], min: r1(m) }));
     // every hour (or day) of the period, even the ones without reports, so the trend shows the gaps
     const buckets: string[] = [];
@@ -493,17 +514,18 @@ export async function productionRoutes(app: FastifyInstance) {
       shifts: shifts.map((s) => s.name),
       totals: { ...pack('total', total), stopMin: r1(total.stop.manutencao + total.stop.ajuste + total.stop.setup + total.stop.outro), noStandard,
         pendingReason: entries.filter((e) => e.status === 'divergencia' && !e.reason).length,
-        aboveStandard: entries.filter((e) => e.aboveStandard).length },
+        aboveStandard: entries.filter((e) => e.aboveStandard).length, missingHours: missing.length },
+      missing: missing.slice(0, 3000),
       losses: losses(total),
       series: buckets.map((k) => groups.bucket.has(k) ? pack(k, groups.bucket.get(k)!) : { key: k, oee: null, availability: null, performance: null, quality: null, plannedMin: 0, good: 0, scrap: 0, entries: 0, lossMin: 0 }),
       byMachine: [...groups.machine].sort((a, b) => sortMachines(a[0], b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t),
-        otherStopByReason: byReason(otherByMachine.get(k)), offOeeByReason: byReason(offByMachine.get(k)) })),
+        otherStopByReason: byReason(otherByMachine.get(k)), offOeeByReason: byReason(offByMachine.get(k)), rhythmByReason: byReason(rhythmByMachine.get(k)) })),
       byShift: [...groups.shift].sort((a, b) => a[0].localeCompare(b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t) })),
       byPn: [...groups.pn].map(([k, t]) => pack(k, t)).sort((a, b) => b.lossMin - a.lossMin).slice(0, 15),
       scrapByReason: [...scrapBy].map(([reason, pieces]) => ({ reason, pieces })).sort((a, b) => b.pieces - a.pieces),
       otherStopByReason: byReason(otherBy),
       offOeeByReason: byReason(offBy),
-      rhythmByReason: [...rhythmBy].map(([reason, min]) => ({ reason, min: r1(min) })).sort((a, b) => b.min - a.min),
+      rhythmByReason: byReason(rhythmBy),
     };
   });
 

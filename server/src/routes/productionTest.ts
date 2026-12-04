@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
-import { canEditStandards, DEFECTS_MONTAGEM, DEFECTS_SOPRO, LAUNCH_STOP_CODES, machineKey, NO_PROGRAM_REASON } from '../../../shared/production.js';
+import { canEditStandards, DEFECTS_MONTAGEM, DEFECTS_SOPRO, LAUNCH_STOP_CODES, machineKey, NO_PROGRAM_REASON, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -54,7 +54,7 @@ export async function productionTestRoutes(app: FastifyInstance) {
     for (let t = from; t < to && hours.length < 12; t = t.plus({ hours: 1 })) hours.push(t);
 
     const lists = await placeLists(['maquina', 'montagem']);
-    const codes = new Map(lists.maquina.map((m) => [planMachineKey(m.code), m.code]));
+    const codes = new Map([...lists.maquina, ...lists.montagem].map((m) => [planMachineKey(m.code), m.code]));
 
     // the plan of the shift: every line of the date's plan that runs in this shift
     const plan = await planFor(date);
@@ -73,7 +73,7 @@ export async function productionTestRoutes(app: FastifyInstance) {
       }));
 
     // the whole plan as the PCP sees it (all shifts), in the machine order of the PCP screen
-    const order = new Map(lists.maquina.map((m, i) => [m.code, i]));
+    const order = new Map([...lists.maquina, ...lists.montagem].map((m, i) => [m.code, i]));
     const fullPlan = items.map((it, i) => ({
       i, machine: codes.get(planMachineKey(it.machine)) ?? it.machine, pn: it.pn, shifts: it.shifts ?? [],
       startTime: it.startTime ?? null, dueAt: it.dueAt ? new Date(it.dueAt).toISOString() : null,
@@ -162,8 +162,11 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
 
     // the stops belong to the machine: meal + codes outside the OEE leave the planned time; the rest are stops
     const stops: Record<string, number> = Object.fromEntries(Object.entries(b.stops).filter(([, v]) => v > 0));
+    // code 10 is a mark, not minutes: the pieces missing in the hour are explained as a slow cycle
+    const slow = !!stops[SLOW_CYCLE_CODE];
+    if (slow) stops[SLOW_CYCLE_CODE] = 1;
     const offOee = LAUNCH_STOP_CODES.filter((c) => !c.oee).reduce((a, c) => a + (stops[c.code] ?? 0), 0);
-    const inOee = LAUNCH_STOP_CODES.filter((c) => c.oee && stops[c.code]);
+    const inOee = LAUNCH_STOP_CODES.filter((c) => c.oee && c.code !== SLOW_CYCLE_CODE && stops[c.code]);
     const inOeeMin = inOee.reduce((a, c) => a + stops[c.code], 0);
     if (!b.noProgram && offOee + inOeeMin > 60) throw badRequest('As paradas somam mais de 60 minutos: confira.');
     if (!b.noProgram && !b.items.length) throw badRequest('Informe as peças de pelo menos um PN.');
@@ -197,12 +200,14 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
           const pr = rp.rows.find((r) => machineKey(r.machine) === machineKey(machine) && r.pn === pn && r.cycleSeconds);
           if (pr) std = { cycleSeconds: pr.cycleSeconds!, cavities: pr.cavities ?? 1, sameMachine: true, machine };
         }
-        const reasonText = scrapTotal ? `Refugo: ${Object.entries(scrap).map(([L, n]) => `${L} ${defectName.get(L)} ${n}`).join(', ')}`.slice(0, 500) : null;
+        const reasonText = scrapTotal ? `Refugo: ${Object.entries(scrap).map(([L, n]) => `${L} ${defectName.get(L)} ${n}`).join(', ')}`.slice(0, 500)
+          : slow && !b.noProgram ? SLOW_CYCLE_REASON : null;
+        const gapKind = scrapTotal ? 'refugo' : slow && !b.noProgram ? 'ritmo' : null;
         const vals = [
           machine, pn, shiftOf(start.toJSDate(), shifts, zone), start.toJSDate(), end.toJSDate(), b.noProgram ? 0 : it.good,
           std?.cycleSeconds ?? null, std?.cavities ?? null, std && !std.sameMachine ? std.machine : null, u.id,
           b.noProgram ? 0 : offOee, b.noProgram ? 60 : inOeeMin || null, b.noProgram ? NO_PROGRAM_REASON : stopReason,
-          scrapTotal ? 'refugo' : null, scrapTotal || null, reasonText,
+          gapKind, scrapTotal || null, reasonText,
           JSON.stringify(scrap), scrapList, JSON.stringify(b.noProgram ? {} : stops), b.ignored, b.noProgram,
         ];
         if (ex) {

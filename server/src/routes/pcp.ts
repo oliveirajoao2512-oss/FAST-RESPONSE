@@ -62,6 +62,34 @@ async function machineCodes() {
   return { list: maquina.map((m) => m.code), byPlanKey: new Map(maquina.map((m) => [planMachineKey(m.code), m.code])) };
 }
 
+/**
+ * Montagens (João, 04/12/2026: "o que estiver planejado deve ter lançamento"): a plan line that is not a machine is an
+ * assembly line. "ROBO 01" finds "ROBO 1"; a "MONT" line finds its montagem by the PN (100.01.0539.01 → "0539.01",
+ * 10001049201B → "492 / 493.01", or the PN itself). A line with no montagem yet gets one in Cadastros, named by its PN
+ * ("MONT") or by the plan's name (DIESEL, WIP/HONDA…), so the leader can launch it; Cadastros can rename or turn it off.
+ */
+const asmKey = (s: string) => planMachineKey(s).replace(/([A-Z])0+(?=\d)/g, '$1');
+export function assemblyOf(machine: string, pn: string, list: string[]): { code: string; created: boolean } {
+  const mont = /^MONT/.test(machineKey(machine));
+  if (!mont) {
+    const hit = list.find((c) => asmKey(c) === asmKey(machine));
+    return hit ? { code: hit, created: false } : { code: machine.trim().replace(/\s+/g, ' ').toUpperCase(), created: true };
+  }
+  const p = machineKey(pn);
+  const exact = list.find((c) => machineKey(c) === p);
+  if (exact) return { code: exact, created: false };
+  const m = /^\d{5}(\d{4})(\d{2})/.exec(p);
+  if (m) {
+    const f = m[1].replace(/^0+/, ''), suf = `.${m[2]}`;
+    const hit = list.find((c) => {
+      const cc = c.replace(/\s/g, '');
+      return cc.endsWith(suf) && cc.slice(0, -suf.length).split('/').some((x) => x.replace(/^0+/, '') === f);
+    });
+    if (hit) return { code: hit, created: false };
+  }
+  return { code: p, created: true };
+}
+
 async function standardsMap(db?: Db) {
   const rows = await q<{ machine: string; pn: string; cycle: number; cavities: number }>(
     `SELECT machine, pn, cycle_seconds::float AS cycle, cavities FROM production_standards`, [], db);
@@ -269,9 +297,20 @@ export async function pcpRoutes(app: FastifyInstance) {
       const plan = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, file_name, uploaded_by) VALUES ($1, $2, $3) RETURNING id`,
         [date, 'Planejamento diário (Fast Response)', u.id], db);
       let inPlan = 0;
+      const asm = (await q<{ code: string }>(`SELECT code FROM assets WHERE active AND type = 'montagem'`, [], db)).map((r) => r.code);
+      const createdAsm: string[] = [];
       for (const l of lines) {
-        const code = byPlanKey.get(planMachineKey(l.machine));
-        if (!code) continue;
+        let code = byPlanKey.get(planMachineKey(l.machine));
+        if (!code) {
+          if (!l.shifts.length) continue;
+          const a = assemblyOf(l.machine, l.pn, asm);
+          if (a.created && !asm.includes(a.code)) {
+            await q(`INSERT INTO assets (type, code, sort) VALUES ('montagem', $1, 2000)
+                     ON CONFLICT (type, lower(code)) DO UPDATE SET active = true`, [a.code], db);
+            asm.push(a.code); createdAsm.push(a.code);
+          }
+          code = a.code;
+        }
         inPlan++;
         await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, cycle_seconds, cavities, op, planned_qty, note, priority, seq, start_time, due_at, operators)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -319,7 +358,7 @@ export async function pcpRoutes(app: FastifyInstance) {
         created++;
       }
       await audit(db, { actorId: u.id, action: 'pcp.publicar', entityType: 'pcp_program', entityId: programId, data: { date, linhas: lines.length, setups: needs.length } });
-      return { inPlan, setups: { created, kept, cancelled, total: needs.length } };
+      return { inPlan, newAssemblies: createdAsm, setups: { created, kept, cancelled, total: needs.length } };
     });
     return { date, lines: lines.length, ...result };
   });

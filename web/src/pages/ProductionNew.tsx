@@ -39,7 +39,7 @@ const STOP_CODES = [
   { code: 7, name: 'Try out', oee: false },
   { code: 8, name: 'Falta de mão de obra', oee: true },
   { code: 9, name: 'Falta de matéria-prima', oee: true },
-  { code: 10, name: 'Máquina não atinge o ciclo', oee: true },
+  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: true },
 ] as const;
 const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
 const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];
@@ -97,7 +97,9 @@ function coveredMin(list: { start: number; end: number }[], a: number, b: number
 /** the hour's balance for each PN: meta (without the meal) = good + scrap + pieces lost in stops + what is missing */
 function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number) {
   const meal = Number(e.stops[2]) || 0;
-  const coded = Object.entries(e.stops).filter(([c]) => c !== '2').reduce((a, [, v]) => a + (Number(v) || 0), 0);
+  const coded = Object.entries(e.stops).filter(([c]) => c !== '2' && c !== '10').reduce((a, [, v]) => a + (Number(v) || 0), 0);
+  // code 10: the machine ran slower than the cycle; whatever is missing is explained as rhythm, no minutes asked
+  const slowMark = e.stops[10] != null;
   const stopMin = Math.min(60 - meal, autoMin + coded);
   return lines.map((l, i) => {
     const p = e.pns[i] ?? { good: '', scrap: {} };
@@ -106,9 +108,11 @@ function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number
     const good = Number(p.good) || 0;
     const scrap = Object.values(p.scrap).reduce((a, v) => a + (Number(v) || 0), 0);
     const lost = Math.round(rate * Math.max(0, stopMin));
-    const missing = Math.max(0, meta - good - scrap - lost);
+    const gap = Math.max(0, meta - good - scrap - lost);
+    const slow = slowMark ? gap : 0;
+    const missing = gap - slow;
     const state = !l.perHour ? 'sem_ciclo' : p.good === '' ? 'vazio' : good >= meta ? 'ok' : missing === 0 ? 'justificado' : 'falta';
-    return { pn: l.pn, meta, good, scrap, lost, missing, state, stopMin, meal, overflow: autoMin + coded + meal > 60 };
+    return { pn: l.pn, meta, good, scrap, lost, slow, missing, state, stopMin, meal, overflow: autoMin + coded + meal > 60 };
   });
 }
 
@@ -134,7 +138,7 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
     launch: async (code, start, e, lines) => {
       await post('/api/producao/lancamento', {
         machine: code, start, noProgram: e.noProgram, ignored: e.ignored,
-        stops: Object.fromEntries(Object.entries(e.stops).filter(([, v]) => Number(v) > 0)),
+        stops: Object.fromEntries(Object.entries(e.stops).filter(([c, v]) => c === '10' || Number(v) > 0).map(([c, v]) => [c, c === '10' ? 1 : v])),
         items: lines.map((l, i) => ({ pn: l.pn, good: Number(e.pns[i]?.good) || 0, scrap: e.pns[i]?.scrap ?? {}, cycleSeconds: l.told ? l.cycle : undefined, cavities: l.told ? l.cav : undefined })),
       });
       await q.refetch();
@@ -324,8 +328,9 @@ function LaunchView({ d, local, act }: { d: ShiftData; local: Local; act: Action
     const t = local.told[mk(code)];
     return t ? [{ pn: t.pn, perHour: Math.round((3600 / t.cycle) * t.cav * 10) / 10, critical: false, seq: null, told: true, cycle: t.cycle, cav: t.cav }] : [];
   };
-  const inPlan = d.machines.filter((m) => h?.rows.some((r) => mk(r.machine) === m.key));
-  const others = [...d.machines.filter((m) => !inPlan.includes(m)), ...d.assemblies];
+  // machines and assembly lines of the plan (João, 04/12: what is planned must be launched)
+  const inPlan = [...d.machines, ...d.assemblies].filter((m) => h?.rows.some((r) => mk(r.machine) === m.key));
+  const others = [...d.machines, ...d.assemblies].filter((m) => !inPlan.includes(m));
   const done = (code: string) => local.entries[ekey(hour, code)];
   const nDone = (i: number) => Object.keys(local.entries).filter((x) => x.startsWith(`${i}|`)).length;
   const nPlan = (i: number) => new Set(d.hours[i].rows.map((r) => mk(r.machine))).size;
@@ -519,6 +524,12 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
             {STOP_CODES.map((c) => {
               const v = e.stops[c.code];
               const active = v != null;
+              if (active && 'auto' in c) return (
+                <span key={c.code} className="flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 py-1 pl-2 pr-1 text-sm">
+                  <b>{c.code}</b>{c.name}<span className="text-xs text-gray-500">· o que faltar vira perda de ritmo</span>
+                  <button aria-label={`Tirar ${c.name}`} className="rounded p-0.5 hover:bg-brand-100" onClick={() => { const { [c.code]: _, ...rest } = e.stops; setE({ ...e, stops: rest }); }}><X className="h-4 w-4" /></button>
+                </span>
+              );
               return active ? (
                 <span key={c.code} className="flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 py-1 pl-2 pr-1 text-sm">
                   <b>{c.code}</b>{c.name}
@@ -543,7 +554,7 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
 }
 
 function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; showPn: boolean }) {
-  const total = Math.max(x.meta, x.good + x.scrap + x.lost, 1);
+  const total = Math.max(x.meta, x.good + x.scrap + x.lost + x.slow, 1);
   const seg = (n: number, cls: string, label: string) => n > 0 && <div className={cx('h-full', cls)} style={{ width: `${(n / total) * 100}%` }} title={`${label}: ${n}`} />;
   return (
     <div className="rounded-xl bg-gray-50 p-3">
@@ -555,12 +566,13 @@ function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; show
         </div>
       </div>
       <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-gray-200">
-        {seg(x.good, 'bg-emerald-500', 'Boas')}{seg(x.scrap, 'bg-red-500', 'Refugo')}{seg(x.lost, 'bg-amber-400', 'Paradas')}
+        {seg(x.good, 'bg-emerald-500', 'Boas')}{seg(x.scrap, 'bg-red-500', 'Refugo')}{seg(x.lost, 'bg-amber-400', 'Paradas')}{seg(x.slow, 'bg-yellow-300', 'Ciclo lento')}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-4 text-xs text-gray-600">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />boas <b>{x.good}</b></span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />refugo <b>{x.scrap}</b></span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-400" />perdidas em paradas <b>{x.lost}</b> <span className="text-gray-400">({x.stopMin} min)</span></span>
+        {x.slow > 0 && x.state !== 'vazio' && <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-yellow-300" />ciclo lento (código 10) <b>{x.slow}</b></span>}
         {x.missing > 0 && x.state !== 'vazio' && <span className="text-red-700">sem motivo <b>{x.missing}</b></span>}
       </div>
     </div>

@@ -35,7 +35,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
     const from = f.from ? DateTime.fromISO(f.from, { zone }) : today;
     let to = f.to ? DateTime.fromISO(f.to, { zone }) : from;
     if (to < from) to = from;
-    if (to.diff(from, 'days').days > 92) throw badRequest('Escolha um período de até 3 meses.');
+    if (to.diff(from, 'days').days > 400) throw badRequest('Escolha um período de até 13 meses.');
     const shiftF = f.shift ? Number(f.shift) : null;
     const mKey = f.machine ? machineKey(f.machine) : null;
     const pnF = f.pn ? f.pn.toUpperCase() : null;
@@ -52,7 +52,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
       `SELECT plan_id, machine, pn, shifts, op, note, priority, seq, planned_qty::float8[] AS qty FROM production_plan_items WHERE plan_id = ANY($1::int[])`,
       [plans.map((p) => p.id)]) : [];
     const dateOfPlan = new Map(plans.map((p) => [p.id, p.date]));
-    const keep = (machine: string, pn: string) => (!mKey || machineKey(machine) === mKey) && (!pnF || pn.toUpperCase() === pnF);
+    const keep = (machine: string, pn: string) => (!mKey || machineKey(machine) === mKey) && (!pnF || pn.toUpperCase().includes(pnF));
 
     const lines = new Map<string, Line>();
     const lineOf = (machine: string, pn: string) => {

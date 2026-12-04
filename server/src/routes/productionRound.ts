@@ -69,7 +69,8 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
   const shift = shiftOfHour(start, shifts, zone);
   if (!shift) return { start, end, shift: null, plan: null, rows: [] as RoundRow[], setupOk: null as boolean | null };
   const plan = await planFor(shift.date);
-  const { maquina } = await placeLists(['maquina']);
+  const lists = await placeLists(['maquina', 'montagem']);
+  const maquina = [...lists.maquina, ...lists.montagem];
   const codes = new Map(maquina.map((m) => [planMachineKey(m.code), m.code]));
 
   // a line with "começa às" takes the machine at that time: the hour shows what runs at its start

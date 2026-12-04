@@ -183,11 +183,16 @@ export const SCRAP_REASONS = [
 ];
 export const RHYTHM_REASONS = ['Falta de M.O', 'Falta de embalagem', 'Falta de componente', 'Microparadas', 'Ciclo acima do padrão', 'Refeição'];
 
-export type LossKey = StopSource | 'refugo' | 'ritmo' | 'pendente';
+export type LossKey = StopSource | 'refugo' | 'ritmo' | 'pendente' | 'nao_lancado';
 export const LOSS_LABEL: Record<LossKey, string> = {
   manutencao: 'Parada: manutenção', ajuste: 'Parada: ajuste de processo', setup: 'Parada: setup', outro: 'Parada informada pelo líder (código)',
-  refugo: 'Refugo', ritmo: 'Perda de ritmo', pendente: 'Refugo sem motivo informado',
+  refugo: 'Refugo', ritmo: 'Perda de ritmo', pendente: 'Refugo sem motivo informado', nao_lancado: 'Hora planejada não lançada',
 };
+/**
+ * João, 04/12/2026: an hour of a planned machine (or assembly) that no leader launched counts in the OEE as planned
+ * time with nothing made. Counted from this moment on, so the days before the new launch screen are not punished.
+ */
+export const MISSING_HOURS_FROM = '2026-12-04T06:00:00-03:00';
 
 /** one report split into the OEE times, all in minutes of the standard cycle (`scrapMin` + `pendingMin` = all the scrap) */
 export interface OeeParts {
@@ -233,8 +238,8 @@ export function oeeParts(c: CheckResult, gap: { kind: GapKind | null; scrap: num
   return { plannedMin: planned, stop, runMin, goodMin, scrapMin: scrapMin - pendingMin, rhythmMin, pendingMin, good, scrap };
 }
 
-export interface OeeSum { plannedMin: number; runMin: number; goodMin: number; scrapMin: number; good: number; scrap: number; stop: Record<StopSource, number>; rhythmMin: number; pendingMin: number; entries: number }
-export const emptyOee = (): OeeSum => ({ plannedMin: 0, runMin: 0, goodMin: 0, scrapMin: 0, good: 0, scrap: 0, stop: { manutencao: 0, ajuste: 0, setup: 0, outro: 0 }, rhythmMin: 0, pendingMin: 0, entries: 0 });
+export interface OeeSum { missingMin: number; plannedMin: number; runMin: number; goodMin: number; scrapMin: number; good: number; scrap: number; stop: Record<StopSource, number>; rhythmMin: number; pendingMin: number; entries: number }
+export const emptyOee = (): OeeSum => ({ missingMin: 0, plannedMin: 0, runMin: 0, goodMin: 0, scrapMin: 0, good: 0, scrap: 0, stop: { manutencao: 0, ajuste: 0, setup: 0, outro: 0 }, rhythmMin: 0, pendingMin: 0, entries: 0 });
 export function addOee(t: OeeSum, p: OeeParts) {
   t.plannedMin += p.plannedMin; t.runMin += p.runMin; t.goodMin += p.goodMin; t.scrapMin += p.scrapMin;
   t.good += p.good; t.scrap += p.scrap; t.rhythmMin += p.rhythmMin; t.pendingMin += p.pendingMin; t.entries++;
@@ -293,8 +298,11 @@ export const LAUNCH_STOP_CODES = [
   { code: 7, name: 'Try out', oee: false },
   { code: 8, name: 'Falta de mão de obra', oee: true },
   { code: 9, name: 'Falta de matéria-prima', oee: true },
-  { code: 10, name: 'Máquina não atinge o ciclo', oee: true },
+  // no minutes (João, 04/12/2026): what is missing in the hour becomes performance loss ("perda de ritmo")
+  { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: true },
 ] as const;
+export const SLOW_CYCLE_CODE = 10;
+export const SLOW_CYCLE_REASON = '10 Máquina não atinge o ciclo';
 /** scrap letters: list 1 for the blow-moulding machines, list 2 for the assembly lines */
 export const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
 export const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];

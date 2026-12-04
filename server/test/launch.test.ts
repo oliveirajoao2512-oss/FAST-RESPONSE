@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DateTime } from 'luxon';
 import { productionAccess } from '../../shared/production.js';
-import { q } from '../src/db.js';
+import { one, q } from '../src/db.js';
+import { missingHours } from '../src/services/missingHours.js';
+import { getConfig } from '../src/settings.js';
 import { resetMaintenanceAreaCache } from '../src/routes/workOrders.js';
 import { setSetupFetcher } from '../src/services/setups.js';
 import { Client, createUser, setup } from './helpers.js';
@@ -69,18 +71,35 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     expect((await lider.post('/api/producao/lancamento', { machine: '12', start, items: [{ pn: '10009990001', good: 10 }], stops: { 4: 50, 2: 20 } })).status).toBe(400);
   });
 
-  it('código 10 conta no OEE e o painel separa a parada por código', async () => {
+  it('código 10 não pede minutos: o que falta vira perda de ritmo; o painel separa as paradas por código', async () => {
     const s4 = DateTime.fromISO(start).plus({ hours: 3 }).toISO()!;
-    const r = await lider.post('/api/producao/lancamento', { machine: '12', start: s4, items: [{ pn: '10009990001', good: 10 }], stops: { 10: 20, 8: 10, 2: 15 } });
+    const r = await lider.post('/api/producao/lancamento', { machine: '12', start: s4, items: [{ pn: '10009990001', good: 10 }], stops: { 10: 1, 8: 10, 2: 15 } });
     expect(r.status).toBe(201);
-    expect(r.body.entries[0]).toMatchObject({ breakMin: 15, stopMin: 30, otherStopReason: '08 Falta de mão de obra (10 min) · 10 Máquina não atinge o ciclo (20 min)' });
+    // meta 45 (60 − 15 de refeição) = 10 boas + 10 da falta de mão de obra + 25 de ciclo lento: justificado, sem minutos de parada no código 10
+    expect(r.body.entries[0]).toMatchObject({ breakMin: 15, stopMin: 10, otherStopReason: '08 Falta de mão de obra', reason: '10 Máquina não atinge o ciclo', gapKind: 'ritmo' });
     const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=12`);
     expect(o.status).toBe(200);
     const m = o.body.byMachine[0];
-    expect(m.otherStopByReason).toEqual(expect.arrayContaining([{ reason: '10 Máquina não atinge o ciclo', min: 20 }, { reason: '08 Falta de mão de obra', min: 10 }]));
+    expect(m.otherStopByReason).toEqual([{ reason: '08 Falta de mão de obra', min: 10 }]);
+    expect(m.rhythmByReason).toEqual([{ reason: '10 Máquina não atinge o ciclo', min: 25 }]);
     expect(o.body.offOeeByReason).toEqual(expect.arrayContaining([{ reason: '02 Refeição', min: 15 }, { reason: '01 Sem programação', min: 60 }]));
+    // before 04/12/2026 no planned hour counts as missing
+    expect(o.body.totals.missingHours).toBe(0);
     const c = await gestor.get(`/api/producao/conferencia?from=2026-11-25&to=2026-11-25&machine=12`);
-    expect(c.body.entries.find((e: any) => e.start && new Date(e.start).toISOString() === new Date(s4).toISOString())).toMatchObject({ stopCodes: { 10: 20, 8: 10, 2: 15 }, noProgram: false });
+    expect(c.body.entries.find((e: any) => new Date(e.start).toISOString() === new Date(s4).toISOString())).toMatchObject({ stopCodes: { 10: 1, 8: 10, 2: 15 }, noProgram: false });
+  });
+
+  it('hora planejada sem lançamento conta como faltando (a partir de 04/12/2026)', async () => {
+    const { timezone: zone, shifts } = await getConfig();
+    const u = await one<{ id: string }>(`SELECT leader_id AS id FROM production_entries LIMIT 1`);
+    const plan = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, file_name, uploaded_by) VALUES ('2026-12-07', 't', $1) RETURNING id`, [u!.id]);
+    await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts, planned_qty) VALUES ($1, '12', '10009990001', '{1}', '{300,0,0}'), ($1, '12', '10009990002', '{2}', '{0,0,0}')`, [plan!.id]);
+    // segunda 07/12, 1º turno: 06h e 07h já terminaram às 08h10; uma delas foi lançada
+    await lider.post('/api/producao/lancamento', { machine: '12', start: '2026-12-07T06:00:00-03:00', items: [{ pn: '10009990001', good: 60 }] }).catch(() => null);
+    const day = DateTime.fromISO('2026-12-07', { zone });
+    const miss = await missingHours({ from: day.startOf('day'), to: day.endOf('day'), zone, shifts, units: ['12'], now: DateTime.fromISO('2026-12-07T08:10:00', { zone }) });
+    const launched6 = (await q(`SELECT 1 FROM production_entries WHERE machine = '12' AND period_start = '2026-12-07T09:00:00Z'`)).length > 0;
+    expect(miss.map((m) => DateTime.fromISO(m.start).setZone(zone).toFormat('HH:mm'))).toEqual(launched6 ? ['07:00'] : ['06:00', '07:00']);
+    expect(miss[0]).toMatchObject({ machine: '12', shift: shifts[0].name });
   });
 });
-

@@ -20,22 +20,23 @@ export interface Reason { reason: string; min: number }
 export interface Oee {
   from: string; to: string; bucket: 'hora' | 'dia'; shifts: string[];
   setup: { ok: boolean; error: string | null } | null;
-  totals: Ind & { stopMin: number; noStandard: number; pendingReason: number; aboveStandard: number };
+  totals: Ind & { stopMin: number; noStandard: number; pendingReason: number; aboveStandard: number; missingHours?: number };
   losses: Loss[];
   series: Ind[];
-  byMachine: (Ind & { losses: Loss[]; otherStopByReason?: Reason[]; offOeeByReason?: Reason[] })[];
+  byMachine: (Ind & { losses: Loss[]; otherStopByReason?: Reason[]; offOeeByReason?: Reason[]; rhythmByReason?: Reason[] })[];
   byShift: (Ind & { losses: Loss[] })[];
   byPn: Ind[];
   scrapByReason: { reason: string; pieces: number }[];
   rhythmByReason: { reason: string; min: number }[];
   otherStopByReason: Reason[];
   offOeeByReason?: Reason[];
+  missing?: { machine: string; start: string; shift: string }[];
 }
 
 // one fixed color per kind of time, in this order everywhere (never by rank)
 const C_GOOD = '#0f9d8a';
 export const LOSS_COLOR: Record<LossKey, string> = {
-  manutencao: '#2a78d6', ajuste: '#ea6a1f', setup: '#7c5cd6', outro: '#0e7490', refugo: '#d6458b', ritmo: '#c99a1a', pendente: '#f0a9c9',
+  manutencao: '#2a78d6', ajuste: '#ea6a1f', setup: '#7c5cd6', outro: '#0e7490', refugo: '#d6458b', ritmo: '#c99a1a', pendente: '#f0a9c9', nao_lancado: '#475569',
 };
 const IND = [
   { k: 'oee', label: 'OEE', color: '#1f2937', width: 3 },
@@ -105,7 +106,7 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
 
           <div className="grid gap-4 lg:grid-cols-5">
             <Panel title="Para onde foi o tempo planejado" sub={`${hm(d.totals.plannedMin)} planejados (sem refeição)`} className="lg:col-span-2">
-              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} other={d.otherStopByReason} off={d.offOeeByReason} />
+              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} other={d.otherStopByReason} off={d.offOeeByReason} rhythm={d.rhythmByReason} />
             </Panel>
             <Panel title={d.bucket === 'hora' ? 'OEE hora a hora' : 'OEE dia a dia'} sub="Disponibilidade × Performance × Qualidade" className="lg:col-span-3">
               <Trend d={d} />
@@ -179,7 +180,7 @@ function Kpis({ d }: { d: Oee }) {
 }
 
 /** one bar of the whole planned time: good production, then each loss, with the list under it */
-export function TimeSplit({ planned, good, losses, other, off }: { planned: number; good: number; losses: Loss[]; other?: Reason[]; off?: Reason[] }) {
+export function TimeSplit({ planned, good, losses, other, off, rhythm }: { planned: number; good: number; losses: Loss[]; other?: Reason[]; off?: Reason[]; rhythm?: Reason[] }) {
   const parts = [{ key: 'boa', label: 'Produção boa', min: Math.max(0, good), color: C_GOOD }, ...losses.map((l) => ({ ...l, color: LOSS_COLOR[l.key] }))];
   const offTotal = (off ?? []).reduce((a, x) => a + x.min, 0);
   return (
@@ -199,9 +200,9 @@ export function TimeSplit({ planned, good, losses, other, off }: { planned: numb
               <span className="tabular font-semibold">{hm(p.min)}</span>
               <span className="w-12 text-right tabular text-xs text-gray-500">{pct(p.min / planned)}</span>
             </div>
-            {p.key === 'outro' && p.min > 0.4 && !!other?.length && (
+            {p.min > 0.4 && ((p.key === 'outro' && other?.length) || (p.key === 'ritmo' && rhythm?.length)) && (
               <ul className="ml-5 mt-1 space-y-0.5 border-l-2 pl-3 text-[13px] text-gray-700" style={{ borderColor: p.color }}>
-                {other.map((x) => (
+                {(p.key === 'outro' ? other! : rhythm!).map((x) => (
                   <li key={x.reason} className="flex items-center gap-2">
                     <span className="flex-1">{x.reason}</span>
                     <span className="tabular font-medium">{hm(x.min)}</span>
