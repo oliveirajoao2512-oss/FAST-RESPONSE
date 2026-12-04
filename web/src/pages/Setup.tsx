@@ -152,6 +152,9 @@ function StartPanel({ machines, programmed, busyMachines, onDone }: { machines: 
   const mk = (m: string) => m.trim().toUpperCase().replace(/\s+/g, '');
   const fromPcp = programmed.filter((s) => machine && mk(s.machine) === mk(machine));
   const inUse = !!machine && busyMachines.some((m) => mk(m) === mk(machine));
+  // the machine's carga máquina: the PN must be one of them (the server refuses others)
+  const carga = useQuery<{ pns: string[] }>({ queryKey: ['setup', 'carga', machine], queryFn: () => get(`/api/setup/carga${qs({ machine })}`), enabled: !!machine, staleTime: 300_000 });
+  const pnOk = !machine || !carga.data || pn.length < 2 || fromPcp.some((s) => s.pn === pn) || carga.data.pns.some((x) => x.toUpperCase() === pn.toUpperCase() || x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1') === pn.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1'));
   const start = async () => {
     setBusy(true); setError(null);
     try { await post('/api/setup', { machine, pn, operatorName: op || null }); setMachine(''); setPn(''); onDone(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
@@ -172,12 +175,14 @@ function StartPanel({ machines, programmed, busyMachines, onDone }: { machines: 
             </Select>
           </label>
           <label className="block text-xs font-bold uppercase tracking-wide text-gray-600">PN que vai entrar
-            <Input value={pn} onChange={(e) => setPn(e.target.value.replace(/[.\s]/g, ''))} className="mt-1 w-full !py-2.5 font-mono text-base" placeholder="ex.: 10001084814" />
+            <Input value={pn} list="setup-carga" onChange={(e) => setPn(e.target.value.replace(/[.\s]/g, ''))} className={cx('mt-1 w-full !py-2.5 font-mono text-base', !pnOk && '!border-red-400')} placeholder="ex.: 10001084814" />
+            <datalist id="setup-carga">{(carga.data?.pns ?? []).map((x) => <option key={x} value={x} />)}</datalist>
+            {!pnOk && <span className="mt-1 block text-xs font-semibold normal-case text-red-700">Este PN não está na carga máquina da {machine}. Confira o número.</span>}
           </label>
           <label className="block text-xs font-bold uppercase tracking-wide text-gray-600">Operador <span className="font-normal normal-case text-gray-400">(opcional)</span>
             <Input value={op} onChange={(e) => setOp(e.target.value)} className="mt-1 w-full !py-2.5 text-base normal-case" />
           </label>
-          <Button kind="primary" className="!py-3 text-base" loading={busy} disabled={!machine || pn.length < 2 || inUse} onClick={start}><Play size={18} />Iniciar cronômetro</Button>
+          <Button kind="primary" className="!py-3 text-base" loading={busy} disabled={!machine || pn.length < 2 || inUse || !pnOk} onClick={start}><Play size={18} />Iniciar cronômetro</Button>
         </div>
         {inUse && <p className="text-sm font-medium text-amber-800">A máquina {machine} já está em setup. Finalize a troca dela antes de iniciar outra.</p>}
         {fromPcp.length > 0 && (

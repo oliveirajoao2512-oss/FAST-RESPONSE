@@ -259,6 +259,10 @@ describe('planejamento diário e setup', () => {
     expect((await st.get('/api/oa')).status).toBe(200);
     expect((await st.get(`/api/pcp/programa?date=${date}`)).status).toBe(403);
     expect((await st.get('/api/issues')).status).toBe(403);
+    // only a PN of the machine's carga máquina starts a setup
+    expect((await st.post('/api/setup', { machine: '3', pn: '10001060099', operatorName: 'Setupista Teste' })).status).toBe(400);
+    await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('3', '10001060002', 60, 1, 'manual') ON CONFLICT DO NOTHING`);
+    expect((await st.get('/api/setup/carga?machine=3')).body.pns).toContain('10001060002');
     const r = await st.post('/api/setup', { machine: '3', pn: '10001060002', operatorName: 'Setupista Teste' });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ status: 'em_andamento', machine: '3' });
@@ -266,6 +270,7 @@ describe('planejamento diário e setup', () => {
   });
 
   it('setup fora do plano entra como parada na conferência de produção', async () => {
+    await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('20', '10001060001', 60, 1, 'manual') ON CONFLICT DO NOTHING`);
     const r = await admin.post('/api/setup', { machine: '20', pn: '10001060001', operatorName: 'Setupista B' });
     expect(r.status).toBe(200);
     const { setupSnapshot } = await import('../src/services/setups.js');

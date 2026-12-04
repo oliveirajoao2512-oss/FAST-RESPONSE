@@ -61,6 +61,16 @@ export interface RoundRow {
   /** the plan as the leader sees it (João, 01/12/2026): priority sequence, "crítico", "começa às", the shift's quantity */
   seq?: number | null; critical?: boolean; note?: string | null; startTime?: string | null;
   plannedShift?: number | null; producedShift?: number;
+  /** the setup app recorded this PN, out of the machine's carga máquina: the row uses the PCP's setup instead */
+  setupPn?: string | null;
+}
+
+/** PNs of the PCP's setup of the day for a machine (a co-product setup lists them as "A / B") */
+async function pcpSetupPns(machine: string, date: string) {
+  const r = await one<{ pn: string }>(
+    `SELECT pn FROM setups WHERE source = 'pcp' AND plan_date = $2::date AND upper(replace(machine, ' ', '')) = $1 AND status <> 'cancelado'
+      ORDER BY planned_at DESC NULLS LAST LIMIT 1`, [machineKey(machine), date]);
+  return r ? r.pn.split('/').map((x) => normalizePn(x.trim())!).filter(Boolean) : null;
 }
 
 /** the machines expected to run in the hour [start, end), with their PN */
@@ -109,7 +119,22 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     // the setup app leaves out the revision letter: 10001050001 is the planned 10001050001B
     const base = (x: string) => x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
     if (pn && !planned.some((r) => r.pn === pn || base(r.pn) === base(pn))) {
-      byMachine.set(code, [{ machine: code, pn, source: 'setup', op: null, setup: info, cycleSeconds: null, cavities: null, perHour: null }]);
+      // a PN typed wrong in the setup app (João, 04/12/2026: máquina 4 got 10001031804 for the planned 10001031807) has no
+      // carga máquina on this machine: the PCP's setup of the day for that machine says what really went in
+      const std = await findStandard(code, pn);
+      const fix = std?.sameMachine ? null : await pcpSetupPns(code, shift.date);
+      const keep = fix?.length ? fix : null;
+      if (keep) {
+        const rows: RoundRow[] = [];
+        for (const x of keep) {
+          const pl = all.find((it) => planMachineKey(it.machine) === planMachineKey(code) && it.pn === x);
+          rows.push({ machine: code, pn: x, source: 'plano', op: pl?.op ?? null, setup: info, cycleSeconds: pl?.cycle ?? null, cavities: pl?.cavities ?? null, perHour: null,
+            seq: pl?.seq ?? null, critical: !!pl?.priority, note: pl?.note ?? null, startTime: pl?.startTime ?? null, plannedShift: pl?.qty?.[shift.index - 1] ?? null, producedShift: 0, setupPn: pn });
+        }
+        byMachine.set(code, rows);
+      } else {
+        byMachine.set(code, [{ machine: code, pn, source: 'setup', op: null, setup: info, cycleSeconds: null, cavities: null, perHour: null }]);
+      }
     } else if (s.status !== 'Finalizado' && planned.length) {
       for (const r of planned) r.setup = info;
     }

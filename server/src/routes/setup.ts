@@ -66,6 +66,10 @@ async function busy(machine: string, exceptId: string | null) {
     [machineKey(machine), exceptId]);
 }
 
+async function cargaPns(machine: string) {
+  return (await q<{ pn: string }>(`SELECT pn FROM production_standards WHERE upper(replace(machine, ' ', '')) = $1 ORDER BY pn`, [machineKey(machine)])).map((r) => r.pn);
+}
+
 export async function setupRoutes(app: FastifyInstance) {
   /** the board: what the PCP programmed, what is running now and what finished today */
   app.get('/api/setup/quadro', async (req) => {
@@ -84,6 +88,14 @@ export async function setupRoutes(app: FastifyInstance) {
       canCancel: canProgram(u, slug, (await getConfig()).pcp.released),
       imported: (await one<{ n: number }>(`SELECT count(*)::int AS n FROM setups WHERE source = 'controle_setup'`))!.n,
     };
+  });
+
+  /** the PNs a machine may run (carga máquina), for the setup screen's list */
+  app.get('/api/setup/carga', async (req) => {
+    const u = requireUser(req);
+    await setupGuard(u);
+    const { machine } = parse(z.object({ machine: z.string().trim().min(1).max(40) }), req.query);
+    return { pns: await cargaPns(machine) };
   });
 
   /** a setup outside the program (the old app's "Iniciar setup"): starts now */
@@ -106,6 +118,13 @@ export async function setupRoutes(app: FastifyInstance) {
       });
       changed();
       return shape(await load(prog.id));
+    }
+    // only a PN of this machine's carga máquina (João, 04/12/2026: "tem que ser o pn conforme banco"): a typo like
+    // 10001031804 for 10001031807 leaves the hour without a target
+    const carga = await cargaPns(code);
+    const base = (x: string) => x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
+    if (!carga.some((x) => x.toUpperCase() === pn.toUpperCase() || base(x) === base(pn))) {
+      throw badRequest(`O PN ${pn} não está na carga máquina da máquina ${code}. Confira o número${carga.length ? ` (PNs da ${code}: ${carga.slice(0, 12).join(', ')}${carga.length > 12 ? '…' : ''})` : ''}. Se estiver certo, o PCP libera em PCP e Setup → Carga máquina.`, { pn: 'fora da carga máquina' });
     }
     const s = await tx(async (db) => {
       const r = await one<{ id: string }>(
