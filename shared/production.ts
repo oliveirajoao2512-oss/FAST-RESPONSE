@@ -23,7 +23,11 @@ export const canEditStandards = (a: { role: string }, areaSlug: string | null | 
   a.role === 'admin' || (!productionAccess.adminOnly && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
 
 /** the Produção dashboard in Indicadores (plano × realizado): administrator, plant manager and the gestor of Produção, like OS/OA */
-export const canSeeProductionPanel = canEditStandards;
+export const canSeeProductionPanel = (a: { role: string }, areaSlug: string | null | undefined, granted = false) =>
+  granted || canEditStandards(a, areaSlug);
+/** who opens the Produção tab: whoever reports, plus the people released in Configurações (pcp.users), who only look */
+export const canViewProduction = (a: { role: string }, areaSlug: string | null | undefined, granted = false) =>
+  granted || canReportProduction(a, areaSlug);
 
 export const machineKey = (code: string) => code.trim().toUpperCase().replace(/\s+/g, '');
 

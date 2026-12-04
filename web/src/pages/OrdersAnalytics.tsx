@@ -15,7 +15,7 @@ type View = WoDomain | 'producao';
 export function OrdersAnalyticsPage() {
   const me = useMe();
   const allowed = orderAnalyticsDomains(me, me.area?.slug);
-  const prod = canSeeProductionPanel(me, me.area?.slug);
+  const prod = canSeeProductionPanel(me, me.area?.slug, me.pcpGranted);
   const views: [View, string][] = [...([['manutencao', 'Manutenção (OS)'], ['ajuste', 'Ajustes (OA)']] as [WoDomain, string][]).filter(([v]) => allowed.includes(v)), ...(prod ? [['producao', 'Produção'] as [View, string]] : [])];
   const [domain, setDomain] = useState<View>(views[0]?.[0] ?? 'manutencao');
   const single = views.length === 1;

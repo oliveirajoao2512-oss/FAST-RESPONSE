@@ -132,7 +132,7 @@ export default function ProductionNewPage() {
 }
 
 /** the new plan + entry screens; `embedded` = inside the Produção page, which draws the tabs itself */
-export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; onTab: (t: NewTab) => void; embedded?: boolean }) {
+export function NewProduction({ tab, onTab: setTab, embedded, readOnly }: { tab: NewTab; onTab: (t: NewTab) => void; embedded?: boolean; readOnly?: boolean }) {
   const [sel, setSel] = useState<{ date?: string; shift?: number }>({});
   const q = useQuery<ShiftData>({ queryKey: ['producao', 'teste', sel.date ?? '', sel.shift ?? 0], queryFn: () => get(`/api/producao/teste/turno${qs({ date: sel.date, shift: sel.shift })}`), refetchInterval: 300_000 });
   const d = q.data;
@@ -183,14 +183,14 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
       </div>}
 
       {tab === 'plano'
-        ? <PlanView d={d} local={local} act={act} onLaunch={() => setTab('lancar')} />
+        ? <PlanView d={d} local={local} act={act} onLaunch={readOnly ? undefined : () => setTab('lancar')} />
         : <LaunchView d={d} local={local} act={act} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Plano do turno
-function PlanView({ d, local, act, onLaunch }: { d: ShiftData; local: Local; act: Actions; onLaunch: () => void }) {
+function PlanView({ d, local, act, onLaunch }: { d: ShiftData; local: Local; act: Actions; onLaunch?: () => void }) {
   const [crew, setCrew] = useState('');
   const groups = useMemo(() => {
     const by = new Map<string, PlanLine[]>();
@@ -215,7 +215,9 @@ function PlanView({ d, local, act, onLaunch }: { d: ShiftData; local: Local; act
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
             <span>pede <b className="text-lg tabular-nums">{nf(need)}</b></span>
             <span className="text-gray-300">|</span>
-            {local.crew != null && !crew ? (
+            {!onLaunch ? (
+              <span>tem <b className="text-lg tabular-nums">{local.crew ?? '—'}</b>{local.crew != null && local.crew < need && <b className="ml-1 text-red-700">faltam {nf(need - local.crew)}</b>}</span>
+            ) : local.crew != null && !crew ? (
               <button className="text-left" onClick={() => setCrew(String(local.crew))}>tem <b className="text-lg tabular-nums">{local.crew}</b>{local.crew < need ? <b className="ml-1 text-red-700">faltam {nf(need - local.crew)}</b> : <span className="ml-1 text-emerald-700">ok</span>}</button>
             ) : (
               <span className="flex items-center gap-1.5">tem <Input className="w-20" type="number" inputMode="numeric" min={0} value={crew} onChange={(e) => setCrew(e.target.value)} placeholder="?" aria-label="Operadores no turno" />
@@ -223,7 +225,7 @@ function PlanView({ d, local, act, onLaunch }: { d: ShiftData; local: Local; act
             )}
           </div>
         </div>
-        <Button kind="primary" className="h-full min-h-[56px] px-6 text-base" onClick={onLaunch}>Lançar produção <ChevronRight className="h-5 w-5" /></Button>
+        {onLaunch && <Button kind="primary" className="h-full min-h-[56px] px-6 text-base" onClick={onLaunch}>Lançar produção <ChevronRight className="h-5 w-5" /></Button>}
       </div>
 
       {d.fullPlan.length === 0 ? <Empty>O PCP ainda não enviou o plano deste dia.</Empty> : <PcpMirror d={d} made={made} />}

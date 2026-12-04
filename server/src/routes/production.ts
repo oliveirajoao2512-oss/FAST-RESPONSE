@@ -3,10 +3,11 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, COMPLEMENT_SUFFIX, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  addOee, COMPLEMENT_SUFFIX, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, canViewProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
+import { pcpGranted } from '../../../shared/pcp.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
 import type { SessionUser } from '../context.js';
@@ -34,6 +35,12 @@ const areaSlugOf = async (u: SessionUser) =>
 export async function guard(u: SessionUser) {
   const slug = await areaSlugOf(u);
   if (!canReportProduction(u, slug)) throw forbidden('O apontamento de produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
+  return slug;
+}
+/** read-only routes: also the people released in Configurações (pcp.users) */
+export async function viewGuard(u: SessionUser) {
+  const slug = await areaSlugOf(u);
+  if (!canViewProduction(u, slug, pcpGranted(u, (await getConfig()).pcp.users))) throw forbidden('A Produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
   return slug;
 }
 
@@ -272,7 +279,7 @@ export async function applyPlanCycles(parsed: ReturnType<typeof parsePlanCycles>
 export async function productionRoutes(app: FastifyInstance) {
   app.get('/api/producao/opcoes', async (req) => {
     const u = requireUser(req);
-    const slug = await guard(u);
+    const slug = await viewGuard(u);
     const { maquina } = await placeLists(['maquina']);
     const standards = await q<any>(
       `SELECT s.machine, s.pn, s.cycle_seconds::float AS "cycleSeconds", s.cavities, s.source, s.updated_at AS "updatedAt", p.description
@@ -398,7 +405,7 @@ export async function productionRoutes(app: FastifyInstance) {
 
   app.get('/api/producao/conferencia', async (req) => {
     const u = requireUser(req);
-    const slug = await guard(u);
+    const slug = await viewGuard(u);
     const manager = canEditStandards(u, slug);
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), machine: z.string().trim().max(40).optional(),
@@ -438,7 +445,7 @@ export async function productionRoutes(app: FastifyInstance) {
    */
   app.get('/api/producao/oee', async (req) => {
     const u = requireUser(req);
-    const slug = await guard(u);
+    const slug = await viewGuard(u);
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), machine: z.string().trim().max(40).optional(), shift: z.string().trim().max(40).optional(),
       pn: z.string().trim().max(60).optional(),
@@ -628,7 +635,7 @@ export async function productionRoutes(app: FastifyInstance) {
     return u;
   };
   app.get('/api/producao/coprodutos', async (req) => {
-    await guard(requireUser(req));
+    await viewGuard(requireUser(req));
     return { items: await q(`SELECT main_pn AS "main", co_pn AS "co" FROM coproducts ORDER BY main_pn, co_pn`) };
   });
   app.post('/api/producao/coprodutos', async (req) => {

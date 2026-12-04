@@ -439,6 +439,7 @@ function validateConfig(c: ReturnType<typeof mergeConfig>) {
   } catch {
     throw badRequest('Fuso horário inválido.');
   }
+  if (!Array.isArray(c.pcp.users) || c.pcp.users.length > 50 || c.pcp.users.some((x) => typeof x !== 'string')) throw badRequest('Lista de pessoas do PCP inválida.');
   if (!/^\d{2}:\d{2}$/.test(c.deadline.time)) throw badRequest('Horário de vencimento inválido (use HH:MM).');
   if (c.deadline.days < 0 || c.deadline.days > 30) throw badRequest('Prazo padrão deve estar entre 0 e 30 dias.');
   if (c.deadline.criticalSafetyHours < 1 || c.deadline.criticalSafetyHours > 72) throw badRequest('Prazo de segurança crítica deve estar entre 1 e 72 horas.');

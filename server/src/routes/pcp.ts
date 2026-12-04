@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  canProgram, DEFAULT_STARTS, defaultHours, mountedAfter, piecesPerHour, priorityFromNote, setupNeeds, shiftQty, START_TIME_RE, type DayStarts, type ProgramLine, type SetupNeed,
+  canProgram, pcpGranted, DEFAULT_STARTS, defaultHours, mountedAfter, piecesPerHour, priorityFromNote, setupNeeds, shiftQty, START_TIME_RE, type DayStarts, type ProgramLine, type SetupNeed,
 } from '../../../shared/pcp.js';
 import { machineKey } from '../../../shared/production.js';
 import type { Shift } from '../../../shared/shifts.js';
@@ -53,7 +53,7 @@ async function areaSlug(u: SessionUser) {
   return u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug ?? null;
 }
 export async function pcpGuard(u: SessionUser) {
-  if (!canProgram(u, await areaSlug(u), (await getConfig()).pcp.released)) throw forbidden('O planejamento diário é do PCP (por enquanto só o administrador).');
+  if (!canProgram(u, await areaSlug(u), (await getConfig()).pcp.released, pcpGranted(u, (await getConfig()).pcp.users))) throw forbidden('O planejamento diário é do PCP (por enquanto só o administrador).');
 }
 
 /** the plant's machines (code → code) and the alias of each spreadsheet name ("MC-02" → "2") */

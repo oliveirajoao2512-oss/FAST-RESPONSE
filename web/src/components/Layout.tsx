@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains, type WoDomain } from '@shared/maintenance';
-import { canReportProduction, canSeeProductionPanel } from '@shared/production';
+import { canSeeProductionPanel, canViewProduction } from '@shared/production';
 import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
 import { get, post, qs } from '../lib/api';
 import { fmtShort } from '../lib/format';
@@ -85,7 +85,7 @@ export function Layout() {
       <NavLink to="/ajustes" className={link}>
         <SlidersHorizontal size={18} /><span className="flex-1">Ordens de Ajuste</span>{badge(waitingOa, 'Aguardando aceite')}
       </NavLink>
-      {canReportProduction(me, me.area?.slug) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
+      {canViewProduction(me, me.area?.slug, me.pcpGranted) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
  {groups.pcp.tabs.length > 0 && groupLink(groups.pcp)}
       {quality && <NavLink to="/qualidade" className={link}><ClipboardCheck size={18} />Resposta Rápida</NavLink>}
       {groupLink(groups.indicadores)}
@@ -404,7 +404,8 @@ function useNavGroups() {
   };
   const indicadores: NavGroup = {
     key: 'indicadores', label: 'Indicadores', icon: BarChart3, tabs: [
-      ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }] : []),
+      ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug, me.pcpGranted) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }]
+        : canSeeProductionPanel(me, me.area?.slug, me.pcpGranted) ? [{ to: '/indicadores-ordens', label: 'Produção' }] : []),
       ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
       ...(canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) ? [{ to: '/indicadores-setup', label: 'Desempenho de setup' }] : []),
       ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),
@@ -422,7 +423,7 @@ function useNavGroups() {
   };
   const pcp: NavGroup = {
     key: 'pcp', label: 'PCP e Setup', icon: CalendarRange, tabs: [
-      ...(canProgram(me, me.area?.slug, me.pcpReleased) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
+      ...(canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
       ...(canRunSetup(me, me.area?.slug, me.pcpReleased) ? [{ to: '/setup', label: 'Setup' }] : []),
     ],
   };

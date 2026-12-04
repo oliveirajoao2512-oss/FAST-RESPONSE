@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { canSeeProductionPanel, machineKey } from '../../../shared/production.js';
+import { pcpGranted } from '../../../shared/pcp.js';
 import { requireUser } from '../auth.js';
 import { one, q } from '../db.js';
 import { badRequest, forbidden } from '../errors.js';
@@ -25,7 +26,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
   app.get('/api/producao/painel', async (req) => {
     const u = requireUser(req);
     const slug = u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug ?? null;
-    if (!canSeeProductionPanel(u, slug)) throw forbidden('O painel de produção é do administrador, do plant manager e do gestor de Produção.');
+    if (!canSeeProductionPanel(u, slug, pcpGranted(u, (await getConfig()).pcp.users))) throw forbidden('O painel de produção é do administrador, do plant manager e do gestor de Produção.');
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), shift: z.enum(['1', '2', '3']).optional(),
       machine: z.string().trim().max(40).optional(), pn: z.string().trim().max(60).optional(), priority: z.enum(['1']).optional(),

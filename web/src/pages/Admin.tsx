@@ -268,6 +268,7 @@ export function SettingsPage() {
         <p className="text-sm text-gray-600 sm:col-span-2">Enquanto não estiver liberado, só o administrador usa o Planejamento diário e o Setup (o perfil Setup usa o quadro de Setup sempre).</p>
         <div className="sm:col-span-2">{b('pcp.setupDashboard', 'Liberar o Desempenho de setup (Indicadores) para Processos e Plant Manager')}</div>
         <div className="sm:col-span-2">{b('pcp.released', 'Liberar: Plant Manager e gestor de Produção programam; líderes de Produção também fazem setup')}</div>
+        <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.users ?? []} disabled={!editable} onChange={(v) => set('pcp.users', v)} /></div>
       </Section>
       <Section title="Fluxo e encerramento">
         <div className="space-y-2 sm:col-span-2">
@@ -778,6 +779,38 @@ export function AuditPage() {
         <Button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Anterior</Button>
         <Button disabled={(q.data?.length ?? 0) < 100} onClick={() => setPage((p) => p + 1)}>Próxima</Button>
       </div>
+    </div>
+  );
+}
+
+/** PCP e Setup → people released one by one (João, 04/12/2026: the Logística leader) */
+function PcpPeople({ value, disabled, onChange }: { value: string[]; disabled: boolean; onChange: (v: string[]) => void }) {
+  const users = useQuery<any[]>({ queryKey: ['admin-users'], queryFn: () => get('/api/admin/users') });
+  const [pick, setPick] = useState('');
+  const all = (users.data ?? []).filter((u) => u.active && u.role !== 'admin');
+  const byId = new Map((users.data ?? []).map((u) => [u.id, u]));
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 p-3">
+      <p className="text-sm font-medium text-gray-800">Pessoas liberadas uma a uma</p>
+      <p className="text-xs text-gray-500">Usam o Planejamento diário e a Carga máquina como o PCP, veem a aba Produção (planejamento, conferência e OEE, sem lançar) e a Produção em Indicadores.</p>
+      <div className="flex flex-wrap gap-2">
+        {value.length === 0 && <span className="text-sm text-gray-400">Ninguém liberado.</span>}
+        {value.map((id) => (
+          <span key={id} className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1 text-sm text-brand-800">
+            {byId.get(id)?.name ?? 'Usuário'}{byId.get(id)?.area_name ? <span className="text-xs text-brand-600">· {byId.get(id).area_name}</span> : null}
+            {!disabled && <button type="button" className="ml-1 text-brand-600 hover:text-red-600" aria-label={`Tirar ${byId.get(id)?.name ?? ''}`} onClick={() => onChange(value.filter((x) => x !== id))}><Trash2 size={13} /></button>}
+          </span>
+        ))}
+      </div>
+      {!disabled && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-[16rem] flex-1"><Select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Pessoa para liberar">
+            <option value="">Escolha uma pessoa…</option>
+            {all.filter((u) => !value.includes(u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}{u.area_name ? ` · ${u.area_name}` : ''}</option>)}
+          </Select></div>
+          <Button size="sm" disabled={!pick} onClick={() => { onChange([...value, pick]); setPick(''); }}><Plus size={15} />Liberar</Button>
+        </div>
+      )}
     </div>
   );
 }

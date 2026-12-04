@@ -8,9 +8,11 @@
  * Preview: only the administrator sees PCP and Setup until it is released. The release is a setting the administrator
  * turns on in Administração → Configurações ("pcp.released"), not a code change; the server sends it with the session.
  */
+/** a person released one by one in Configurações (pcp.users) */
+export const pcpGranted = (a: { id: string }, users: string[] | undefined) => !!users?.includes(a.id);
 /** who writes and publishes the daily program */
-export const canProgram = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>
-  a.role === 'admin' || (released && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
+export const canProgram = (a: { role: string }, areaSlug: string | null | undefined, released = false, granted = false) =>
+  a.role === 'admin' || granted || (released && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
 /** who runs setups (start, finish, release production); the Setup profile always, even during the preview */
 /** Desempenho de setup (Indicadores): the administrator; once released, the Plant Manager and the Processos area */
 export const canSeeSetupDashboard = (a: { role: string }, areaSlug: string | null | undefined, released = false) =>

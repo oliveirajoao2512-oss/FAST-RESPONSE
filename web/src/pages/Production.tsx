@@ -3,12 +3,13 @@ import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Cl
 import { DateTime } from 'luxon';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  CHECK_STATUS, NO_PROGRAM_REASON, PRODUCTION_TOLERANCE_MIN, OTHER_STOP_GROUPS, SCRAP_REASONS, STOP_SOURCE_LABEL, checkProduction, type GapKind, machineKey, type CheckStatus, type StopSource,
+  CHECK_STATUS, canReportProduction, NO_PROGRAM_REASON, PRODUCTION_TOLERANCE_MIN, OTHER_STOP_GROUPS, SCRAP_REASONS, STOP_SOURCE_LABEL, checkProduction, type GapKind, machineKey, type CheckStatus, type StopSource,
 } from '@shared/production';
 import { normalizePn } from '@shared/maintenance';
 import { shiftOf } from '@shared/shifts';
 import { api, errorMessage, get, patch, post, put, qs } from '../lib/api';
 import { tz } from '../lib/format';
+import { useMe } from '../lib/session';
 import { OeeDashboard } from './ProductionOee';
 import { NewProduction } from './ProductionNew';
 import { HeadcountBar, StaffDeliveryCard, useStaff } from './ProductionStaff';
@@ -69,6 +70,7 @@ type Tab = 'apontar' | 'conferencia' | 'oee' | 'planejamento';
 const TAB_KEY = 'fr-producao-aba';
 
 export function ProductionPage() {
+  const me = useMe();
   const opts = useQuery<Options>({ queryKey: ['producao', 'opcoes'], queryFn: () => get('/api/producao/opcoes') });
   const [day, setDay] = useState(() => DateTime.now().setZone(zone()).toISODate()!);
   const [tab, setTabState] = useState<Tab>(() => {
@@ -78,28 +80,31 @@ export function ProductionPage() {
   if (opts.isLoading) return <Spinner />;
   if (opts.error) return <ErrorBox error={opts.error} onRetry={() => opts.refetch()} />;
   const o = opts.data!;
+  // released people (Configurações → PCP) only look: no Lançar produção
+  const launch = canReportProduction(me, me.area?.slug);
+  const shown: Tab = !launch && tab === 'apontar' ? 'planejamento' : tab;
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900"><Factory className="h-5 w-5 text-brand-600" />Produção</h1>
-        <Segmented<Tab> value={tab} onChange={setTab} options={[
+        <Segmented<Tab> value={shown} onChange={setTab} options={[
           { value: 'planejamento', label: 'Planejamento' },
-          { value: 'apontar', label: 'Lançar produção' },
+          ...(launch ? [{ value: 'apontar' as Tab, label: 'Lançar produção' }] : []),
           { value: 'conferencia', label: 'Conferência' },
           { value: 'oee', label: 'OEE' },
         ]} />
       </header>
-      {(tab === 'apontar' || tab === 'planejamento') && <NewProduction embedded tab={tab === 'apontar' ? 'lancar' : 'plano'} onTab={(t) => setTab(t === 'lancar' ? 'apontar' : 'planejamento')} />}
-      {tab === 'conferencia' && (
+      {(shown === 'apontar' || shown === 'planejamento') && <NewProduction embedded readOnly={!launch} tab={shown === 'apontar' ? 'lancar' : 'plano'} onTab={(t) => setTab(t === 'lancar' ? 'apontar' : 'planejamento')} />}
+      {shown === 'conferencia' && (
         <>
           <ConferenceView day={day} setDay={setDay} machines={o.machines} options={o} />
-          <details className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm">
+          {launch && <details className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm">
             <summary className="cursor-pointer font-medium text-gray-600">Apontar um período fora da grade de horas</summary>
             <div className="mt-3"><ManualReport o={o} onSaved={(d) => setDay(d)} /></div>
-          </details>
+          </details>}
         </>
       )}
-      {tab === 'oee' && <OeeDashboard machines={o.machines} />}
+      {shown === 'oee' && <OeeDashboard machines={o.machines} />}
 
     </div>
   );

@@ -11,7 +11,7 @@ import { publish, type RealtimeEvent } from '../realtime.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 import { atOfDay, dayStarts } from './pcp.js';
-import { guard } from './production.js';
+import { guard, viewGuard } from './production.js';
 import { planFor, shiftOfHour } from './productionRound.js';
 
 /**
@@ -141,7 +141,7 @@ export async function warnClosedDeliveries(date: string, pns: string[]) {
 export async function productionStaffRoutes(app: FastifyInstance) {
   app.get('/api/producao/mao-de-obra', async (req) => {
     const u = requireUser(req);
-    await guard(u);
+    await viewGuard(u);
     const { timezone: zone, shifts } = await getConfig();
     const f = parse(z.object({ date: day.optional() }), req.query);
     const cur = currentShiftDate(shifts, zone);

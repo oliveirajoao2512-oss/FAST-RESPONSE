@@ -12,7 +12,7 @@ import { planMachineKey } from '../services/productionPlanImport.js';
 import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 import { atOfDay, dayStarts } from './pcp.js';
-import { checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, loadStops } from './production.js';
+import { checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, loadStops, viewGuard } from './production.js';
 import { planFor, roundPlan, shiftOfHour } from './productionRound.js';
 import { warnClosedDeliveries } from './productionStaff.js';
 import { placeLists } from './workOrders.js';
@@ -32,7 +32,7 @@ const query = z.object({
 export async function productionTestRoutes(app: FastifyInstance) {
   app.get('/api/producao/teste/turno', async (req) => {
     const u = requireUser(req);
-    await guard(u);
+    await viewGuard(u);
     const { timezone: zone, shifts } = await getConfig();
     const now = DateTime.now().setZone(zone);
     const cur = shiftOfHour(now.startOf('hour'), shifts, zone);

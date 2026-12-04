@@ -17,7 +17,7 @@ import { getConfig } from '../settings.js';
 import { parse } from '../validation.js';
 import { coproductMap } from '../services/coproducts.js';
 import { readXlsx, XlsxError } from '../services/xlsx.js';
-import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, validMachine } from './production.js';
+import { applyPlanCycles, loadStops, checkPeriod, ENTRY_SQL, evaluateEntries, findStandard, guard, readUpload, viewGuard, validMachine } from './production.js';
 import { atOfDay, dayStarts } from './pcp.js';
 import { placeLists } from './workOrders.js';
 import { warnClosedDeliveries } from './productionStaff.js';
@@ -180,7 +180,7 @@ export async function productionRoundRoutes(app: FastifyInstance) {
 
   app.get('/api/producao/planejamento', async (req) => {
     const u = requireUser(req);
-    await guard(u);
+    await viewGuard(u);
     const { timezone: zone } = await getConfig();
     const { date } = parse(z.object({ date: day.optional() }), req.query);
     const d = date ?? DateTime.now().setZone(zone).toISODate()!;
@@ -198,7 +198,7 @@ export async function productionRoundRoutes(app: FastifyInstance) {
   /** the hour to report: machines and PNs already filled, and what was already reported in it */
   app.get('/api/producao/rodada', async (req) => {
     const u = requireUser(req);
-    const slug = await guard(u);
+    const slug = await viewGuard(u);
     const { end: at } = parse(z.object({ end: z.string().max(40).optional() }), req.query);
     const { timezone: zone, shifts } = await getConfig();
     const now = DateTime.now().setZone(zone);

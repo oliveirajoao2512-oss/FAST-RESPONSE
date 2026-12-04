@@ -26,6 +26,9 @@ export interface AppConfig {
     released: boolean;
     /** Desempenho de setup in Indicadores for Processos and the Plant Manager (João, 01/12/2026: "por enquanto só pra mim") */
     setupDashboard?: boolean;
+    /** people released one by one (João, 04/12/2026: the Logística leader): Planejamento diário and Carga máquina like the
+     *  PCP, plus the Produção tab (plan, conferência, OEE; no launch) and the Produção dashboard in Indicadores */
+    users: string[];
   };
   workflow: {
     requireValidation: boolean;
@@ -106,7 +109,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     criticalSafetyHours: 4,
     dueSoonHours: 4,
   },
-  pcp: { released: false, setupDashboard: false },
+  pcp: { released: false, setupDashboard: false, users: [] },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,

@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains } from '@shared/maintenance';
-import { canReportProduction } from '@shared/production';
+import { canSeeProductionPanel, canViewProduction } from '@shared/production';
 import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
 import { Layout, MaintainerLayout } from './components/Layout';
 import { Spinner } from './components/ui';
@@ -104,12 +104,12 @@ export function App() {
         <Route path="aprovacoes" element={<ApprovalsPage />} />
         <Route path="os" element={osPage} />
         <Route path="ajustes" element={adjPage} />
-        {canReportProduction(me, me.area?.slug) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
+        {canViewProduction(me, me.area?.slug, me.pcpGranted) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         <Route path="apontamento-novo" element={<Navigate to="/producao" replace />} />
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
-        {orderAnalyticsDomains(me, me.area?.slug).length > 0 && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
-        {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
-        {canProgram(me, me.area?.slug, me.pcpReleased) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
+        {(orderAnalyticsDomains(me, me.area?.slug).length > 0 || canSeeProductionPanel(me, me.area?.slug, me.pcpGranted)) && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
+        {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
+        {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
         {canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) && <Route path="indicadores-setup" element={<Suspense fallback={<Spinner />}><SetupDashboardPage /></Suspense>} />}
         {canRunSetup(me, me.area?.slug, me.pcpReleased) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}
         <Route path="ranking" element={<RankingPage />} />
