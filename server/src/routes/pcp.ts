@@ -133,7 +133,7 @@ function carry(items: ProgramItem[], date: string, zone: string): ProgramItem[] 
     const h = [0, 1, 2].map((i) => (shifts.includes(i + 1) ? hours[i] : 0));
     return {
       ...it, shifts, hours: h, dueAt: null,
-      plannedQty: it.qtyManual ? it.plannedQty.map((v, i) => (shifts.includes(i + 1) ? v : 0)) : h.map((x, i) => (shifts.includes(i + 1) ? shiftQty(it.cycleSeconds, it.cavities, x) : 0)),
+      plannedQty: it.qtyManual ? it.plannedQty.map((v, i) => (shifts.includes(i + 1) ? Math.floor(v) : 0)) : h.map((x, i) => (shifts.includes(i + 1) ? shiftQty(it.cycleSeconds, it.cavities, x) : 0)),
     };
   });
 }

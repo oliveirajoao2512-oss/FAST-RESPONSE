@@ -39,7 +39,8 @@ export const piecesPerHour = (cycleSeconds: number | null | undefined, cavities:
 /** pieces of one shift from the standard cycle, like the spreadsheet (rounded to one decimal) */
 export function shiftQty(cycleSeconds: number | null | undefined, cavities: number | null | undefined, hours: number) {
   const ph = piecesPerHour(cycleSeconds, cavities);
-  return ph == null ? 0 : Math.round(ph * hours * PCP_EFFICIENCY * 10) / 10;
+  // whole pieces, rounded down (João, 04/12/2026: no decimals in the quantities)
+  return ph == null ? 0 : Math.floor(ph * hours * PCP_EFFICIENCY + 1e-9);
 }
 
 export interface ProgramLine {

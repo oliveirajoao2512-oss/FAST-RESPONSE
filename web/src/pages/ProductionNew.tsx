@@ -79,7 +79,7 @@ function fromServer(d: ShiftData, extraTold: Local['told'], crew: number | null)
 }
 
 const mk = (s: string) => s.toUpperCase().replace(/\s+/g, '');
-const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const nf = (n: number) => Math.floor(n + 1e-9).toLocaleString('pt-BR');
 const hhmm = (iso: string) => DateTime.fromISO(iso).setZone(tz()).toFormat('HH:mm');
 const hourLabel = (iso: string) => { const d = DateTime.fromISO(iso).setZone(tz()); return `${d.toFormat('HH:mm')}–${d.plus({ hours: 1 }).toFormat('HH:mm')}`; };
 const ekey = (h: number, machine: string) => `${h}|${mk(machine)}`;

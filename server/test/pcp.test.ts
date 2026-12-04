@@ -26,8 +26,8 @@ describe('regras do planejamento', () => {
   });
 
   it('quantidade do turno como na planilha: peças/hora × horas × 0,82', () => {
-    expect(shiftQty(60, 1, 7)).toBe(344.4);
-    expect(shiftQty(40, 8, 7)).toBe(4132.8);
+    expect(shiftQty(60, 1, 7)).toBe(344);
+    expect(shiftQty(40, 8, 7)).toBe(4132);
     expect(shiftQty(null, 1, 7)).toBe(0);
   });
 
@@ -54,8 +54,8 @@ describe('regras do planejamento', () => {
   });
 
   it('previsão de término: quantidade ÷ (peças/h × 82%) pelos turnos da linha', () => {
-    // 60 pç/h × 0,82 = 49,2 pç/h; 344,4 pç = 7 h → T1 inteiro (7 h produtivas em 8 h) termina às 14:00
-    expect(lineFinish(line('10', 'A', [1]))).toEqual({ needHours: 7, at: 840 });
+    // 60 pç/h × 0,82 = 49,2 pç/h; 344,4 pç = 7 h → T1 inteiro (7 h produtivas em 8 h) (344 pç inteiras) termina às 13:59
+    expect(lineFinish(line('10', 'A', [1]))).toEqual({ needHours: 7, at: 839 });
     // metade da quantidade, começando às 11h: 3,5 h de 3 h disponíveis no T1 (11-14 com 3 h) e o resto no T2
     const l = { ...line('10', 'B', [1, 2], { startTime: '11:00' }), hours: [3, 7, 0], plannedQty: [172.2, 0, 0], qtyManual: true };
     expect(lineFinish(l)).toEqual({ needHours: 3.5, at: 840 + Math.round((0.5 / 7) * 480) });
@@ -130,7 +130,7 @@ describe('planejamento diário e setup', () => {
       WHERE p.plan_date = $1 ORDER BY i.machine`, [date]);
     expect(plan.map((p) => p.machine)).toEqual(['10002001708', '20', '3']);
     expect(await one(`SELECT type, active FROM assets WHERE code = '10002001708'`)).toEqual({ type: 'montagem', active: true });
-    expect(plan.find((p) => p.machine === '3')).toMatchObject({ priority: true, qty: [344.4, 344.4, 344.4] });
+    expect(plan.find((p) => p.machine === '3')).toMatchObject({ priority: true, qty: [344, 344, 344] });
 
     const board = (await admin.get('/api/setup/quadro')).body;
     const s = board.programmed.find((x: any) => x.machine === '3');

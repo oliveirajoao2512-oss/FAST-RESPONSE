@@ -34,7 +34,7 @@ type Row = Item & { key: string };
 const WEEKDAY = ['', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
 const mk = (m: string) => m.trim().toUpperCase().replace(/\s+/g, '');
 const n1 = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
-const n0 = (v: number) => Math.round(v).toLocaleString('pt-BR');
+const n0 = (v: number) => Math.floor(v + 1e-9).toLocaleString('pt-BR');
 let seq = 0;
 const withKey = (i: Item): Row => ({ ...i, key: `r${++seq}` });
 const PRIO_STYLE = ['bg-white text-gray-700', 'bg-orange-50 text-orange-800 ring-orange-200', 'bg-red-50 text-red-800 ring-red-200'];
@@ -407,7 +407,7 @@ function ProgramTable({ date, starts, rows, machines, machineOrder, pnsOf, needO
                 </td>
                 <td className="px-2 py-1.5">
                   <div className="flex items-center justify-center gap-1">
-                    {[0, 1, 2].map((k) => <Input key={k} value={r.shifts.includes(k + 1) ? n1(r.plannedQty[k]) : ''} disabled={!r.shifts.includes(k + 1)} inputMode="decimal"
+                    {[0, 1, 2].map((k) => <Input key={k} value={r.shifts.includes(k + 1) ? Math.floor(r.plannedQty[k] || 0).toLocaleString('pt-BR') : ''} disabled={!r.shifts.includes(k + 1)} inputMode="decimal"
                       onChange={(e) => { const qv = [...r.plannedQty]; qv[k] = num(e.target.value.replace(/\./g, '')); onChange(r.key, { plannedQty: qv, qtyManual: true }); }}
                       className={cx('h-9 !px-1.5 !py-1 text-[13px] !w-[4.4rem] text-right tabular disabled:bg-gray-50', r.qtyManual ? 'font-semibold text-gray-900' : 'text-gray-600')} aria-label={`Quantidade T${k + 1}`} />)}
                     {r.qtyManual && <button type="button" title="Voltar ao cálculo pelo ciclo" onClick={() => onChange(r.key, { qtyManual: false })} className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"><RotateCcw size={14} /></button>}

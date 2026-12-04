@@ -29,7 +29,7 @@ export interface Staff {
   shifts: StaffShift[]; delivery: Delivery[];
 }
 
-const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const nf = (n: number) => Math.floor(n + 1e-9).toLocaleString('pt-BR');
 const hm = (iso: string) => DateTime.fromISO(iso, { zone: tz() }).toFormat('HH:mm');
 
 export function useStaff(date?: string, enabled = true) {

@@ -45,7 +45,7 @@ interface Conference {
 const zone = () => tz();
 const hm = (d: string) => DateTime.fromISO(d, { zone: zone() }).toFormat('HH:mm');
 const dm = (d: string) => DateTime.fromISO(d, { zone: zone() }).toFormat('dd/MM');
-const n0 = (n: number | null | undefined) => (n == null ? '—' : Math.round(n).toLocaleString('pt-BR'));
+const n0 = (n: number | null | undefined) => (n == null ? '—' : Math.floor(n + 1e-9).toLocaleString('pt-BR'));
 const min = (m: number | null | undefined) => {
   if (m == null) return '—';
   const r = Math.round(m);
@@ -897,7 +897,7 @@ function HourPicker({ end, onPick }: { end: string; onPick: (iso: string) => voi
 /** the machines of the hour as cards, like the panel: gray = still to report; green / amber / red = result */
 /** priority of a machine's lines: "crítico" first, then the PCP sequence (1 = most urgent), then no priority */
 const rankOf = (ls: RoundRow[]) => Math.min(...ls.map((r) => (r.critical ? 0 : 0.5) + (r.seq ?? 100)));
-const nf = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const nf = (n: number) => Math.floor(n + 1e-9).toLocaleString('pt-BR');
 
 /**
  * The machines of the hour as cards, like the panel, carrying the PCP plan (João, 01/12/2026): the leader reports and

@@ -37,7 +37,7 @@ const C_MADE = '#2a78d6';
 const C_DONE = '#0f9d8a';
 const C_LATE = '#d03b3b';
 const C_PRIO = '#c2410c';
-const n0 = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const n0 = (n: number) => Math.floor(n + 1e-9).toLocaleString('pt-BR');
 const pc = (v: number | null | undefined, d = 0) => (v == null ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: d })}%`);
 
 export function ProductionPanel() {
