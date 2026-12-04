@@ -16,18 +16,20 @@ import { cx, Empty, ErrorBox, Input, Select, Spinner } from '../components/ui';
 
 export interface Ind { key: string; oee: number | null; availability: number | null; performance: number | null; quality: number | null; plannedMin: number; good: number; scrap: number; entries: number; lossMin: number }
 export interface Loss { key: LossKey; label: string; min: number }
+export interface Reason { reason: string; min: number }
 export interface Oee {
   from: string; to: string; bucket: 'hora' | 'dia'; shifts: string[];
   setup: { ok: boolean; error: string | null } | null;
   totals: Ind & { stopMin: number; noStandard: number; pendingReason: number; aboveStandard: number };
   losses: Loss[];
   series: Ind[];
-  byMachine: (Ind & { losses: Loss[] })[];
+  byMachine: (Ind & { losses: Loss[]; otherStopByReason?: Reason[]; offOeeByReason?: Reason[] })[];
   byShift: (Ind & { losses: Loss[] })[];
   byPn: Ind[];
   scrapByReason: { reason: string; pieces: number }[];
   rhythmByReason: { reason: string; min: number }[];
-  otherStopByReason: { reason: string; min: number }[];
+  otherStopByReason: Reason[];
+  offOeeByReason?: Reason[];
 }
 
 // one fixed color per kind of time, in this order everywhere (never by rank)
@@ -103,7 +105,7 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
 
           <div className="grid gap-4 lg:grid-cols-5">
             <Panel title="Para onde foi o tempo planejado" sub={`${hm(d.totals.plannedMin)} planejados (sem refeição)`} className="lg:col-span-2">
-              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} />
+              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} other={d.otherStopByReason} off={d.offOeeByReason} />
             </Panel>
             <Panel title={d.bucket === 'hora' ? 'OEE hora a hora' : 'OEE dia a dia'} sub="Disponibilidade × Performance × Qualidade" className="lg:col-span-3">
               <Trend d={d} />
@@ -177,8 +179,9 @@ function Kpis({ d }: { d: Oee }) {
 }
 
 /** one bar of the whole planned time: good production, then each loss, with the list under it */
-export function TimeSplit({ planned, good, losses }: { planned: number; good: number; losses: Loss[] }) {
+export function TimeSplit({ planned, good, losses, other, off }: { planned: number; good: number; losses: Loss[]; other?: Reason[]; off?: Reason[] }) {
   const parts = [{ key: 'boa', label: 'Produção boa', min: Math.max(0, good), color: C_GOOD }, ...losses.map((l) => ({ ...l, color: LOSS_COLOR[l.key] }))];
+  const offTotal = (off ?? []).reduce((a, x) => a + x.min, 0);
   return (
     <div>
       <div className="flex h-7 gap-0.5 overflow-hidden rounded-md">
@@ -186,16 +189,38 @@ export function TimeSplit({ planned, good, losses }: { planned: number; good: nu
           <div key={p.key} title={`${p.label}: ${hm(p.min)}`} style={{ width: `${(p.min / planned) * 100}%`, background: p.color }} />
         ))}
       </div>
+      <div className="mt-1 text-[11px] text-gray-500">Tempo planejado: <b className="tabular text-gray-700">{hm(planned)}</b> (horas apontadas menos refeição e paradas fora do OEE)</div>
       <ul className="mt-3 space-y-1.5 text-sm">
         {parts.map((p) => (
-          <li key={p.key} className={cx('flex items-center gap-2', p.min <= 0.4 && 'text-gray-400')}>
-            <i className="h-3 w-3 shrink-0 rounded-sm" style={{ background: p.color }} />
-            <span className="flex-1">{p.label}</span>
-            <span className="tabular font-semibold">{hm(p.min)}</span>
-            <span className="w-12 text-right tabular text-xs text-gray-500">{pct(p.min / planned)}</span>
+          <li key={p.key}>
+            <div className={cx('flex items-center gap-2', p.min <= 0.4 && 'text-gray-400')}>
+              <i className="h-3 w-3 shrink-0 rounded-sm" style={{ background: p.color }} />
+              <span className="flex-1">{p.label}</span>
+              <span className="tabular font-semibold">{hm(p.min)}</span>
+              <span className="w-12 text-right tabular text-xs text-gray-500">{pct(p.min / planned)}</span>
+            </div>
+            {p.key === 'outro' && p.min > 0.4 && !!other?.length && (
+              <ul className="ml-5 mt-1 space-y-0.5 border-l-2 pl-3 text-[13px] text-gray-700" style={{ borderColor: p.color }}>
+                {other.map((x) => (
+                  <li key={x.reason} className="flex items-center gap-2">
+                    <span className="flex-1">{x.reason}</span>
+                    <span className="tabular font-medium">{hm(x.min)}</span>
+                    <span className="w-12 text-right tabular text-xs text-gray-500">{pct(x.min / planned)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>
+      {offTotal > 0.4 && (
+        <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-[13px] ring-1 ring-gray-100">
+          <div className="flex items-center gap-2 font-medium text-gray-700"><span className="flex-1">Fora do OEE (não conta no planejado)</span><span className="tabular">{hm(offTotal)}</span></div>
+          <ul className="mt-1 space-y-0.5 text-gray-600">
+            {off!.map((x) => <li key={x.reason} className="flex gap-2"><span className="flex-1">{x.reason}</span><span className="tabular">{hm(x.min)}</span></li>)}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

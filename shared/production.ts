@@ -185,7 +185,7 @@ export const RHYTHM_REASONS = ['Falta de M.O', 'Falta de embalagem', 'Falta de c
 
 export type LossKey = StopSource | 'refugo' | 'ritmo' | 'pendente';
 export const LOSS_LABEL: Record<LossKey, string> = {
-  manutencao: 'Parada: manutenção', ajuste: 'Parada: ajuste de processo', setup: 'Parada: setup', outro: 'Parada informada (apoio / ajuste sem OA)',
+  manutencao: 'Parada: manutenção', ajuste: 'Parada: ajuste de processo', setup: 'Parada: setup', outro: 'Parada informada pelo líder (código)',
   refugo: 'Refugo', ritmo: 'Perda de ritmo', pendente: 'Refugo sem motivo informado',
 };
 
@@ -293,6 +293,7 @@ export const LAUNCH_STOP_CODES = [
   { code: 7, name: 'Try out', oee: false },
   { code: 8, name: 'Falta de mão de obra', oee: true },
   { code: 9, name: 'Falta de matéria-prima', oee: true },
+  { code: 10, name: 'Máquina não atinge o ciclo', oee: true },
 ] as const;
 /** scrap letters: list 1 for the blow-moulding machines, list 2 for the assembly lines */
 export const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];

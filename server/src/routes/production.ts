@@ -3,8 +3,8 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
-  NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeSum, type StopInput,
+  addOee, LAUNCH_STOP_CODES, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
@@ -124,6 +124,26 @@ export async function loadStops(machines: string[], from: Date, to: Date) {
 export const ENTRY_SQL = `SELECT e.*, e.cycle_seconds::float AS cycle, l.name AS leader, r.name AS reason_by
   FROM production_entries e JOIN users l ON l.id = e.leader_id LEFT JOIN users r ON r.id = e.gap_reason_by`;
 
+const codeName = (c: { code: number; name: string }) => `${String(c.code).padStart(2, '0')} ${c.name}`;
+/** the informed stop of one report split by the code the leader picked (a launch keeps each code's minutes) */
+export function otherStopSplit(e: { stops: { source: string; minutes: number }[]; stopCodes: Record<string, number> | null; otherStopReason: string | null; noProgram: boolean; oee: OeeParts | null }): [string, number][] {
+  if (e.noProgram) return [];
+  // the OEE's own minutes (trimmed when the pieces made leave less time stopped), so the codes add up to the bar
+  const total = e.oee ? e.oee.stop.outro : e.stops.filter((x) => x.source === 'outro').reduce((a, x) => a + x.minutes, 0);
+  if (!total) return [];
+  const codes = LAUNCH_STOP_CODES.filter((c) => c.oee && (e.stopCodes?.[c.code] ?? 0) > 0);
+  const sum = codes.reduce((a, c) => a + e.stopCodes![c.code], 0);
+  if (sum) return codes.map((c) => [codeName(c), (total * e.stopCodes![c.code]) / sum]);
+  return [[e.otherStopReason ?? 'Sem motivo', total]];
+}
+/** minutes that left the planned time (meal, energy, try out, no program): they do not lower the OEE */
+export function offOeeSplit(e: { start: string | Date; end: string | Date; stopCodes: Record<string, number> | null; breakMin?: number | null; noProgram: boolean }): [string, number][] {
+  if (e.noProgram) return [['01 Sem programação', (+new Date(e.end) - +new Date(e.start)) / 60000]];
+  const codes = LAUNCH_STOP_CODES.filter((c) => !c.oee && (e.stopCodes?.[c.code] ?? 0) > 0);
+  if (codes.length) return codes.map((c) => [codeName(c), e.stopCodes![c.code]]);
+  return e.breakMin ? [['Refeição / pausa', e.breakMin]] : [];
+}
+
 /** each report with its meta × real and the stops that explain the difference (read now, never copied) */
 export async function evaluateEntries(rows: any[], userId: string, manager: boolean) {
     // a report saved before its standard existed uses today's standard (and says so)
@@ -155,6 +175,8 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
         gapKind: (r.gap_kind ?? null) as GapKind | null, scrapPieces: r.scrap_pieces ?? null,
         breakStart: r.break_start ?? null, breakEnd: r.break_end ?? null,
         otherStopMinutes: r.other_stop_minutes ?? null, otherStopReason: r.other_stop_reason ?? null,
+        stopCodes: (r.stop_codes ?? null) as Record<string, number> | null, scrapCodes: (r.scrap_codes ?? null) as Record<string, number> | null,
+        noProgram: !!r.no_program, origin: r.origin ?? null,
         oee: oeeParts(c, { kind: r.gap_kind ?? null, scrap: r.scrap_pieces ?? null, reason: r.gap_reason }),
         message: c.status === 'divergencia' && !r.gap_reason ? UNJUSTIFIED_MESSAGE : null,
         canEdit: r.leader_id === userId || manager,
@@ -416,9 +438,20 @@ export async function productionRoutes(app: FastifyInstance) {
     const scrapBy = new Map<string, number>();
     const rhythmBy = new Map<string, number>();
     const otherBy = new Map<string, number>();
+    const otherByMachine = new Map<string, Map<string, number>>();
+    const offBy = new Map<string, number>();
+    const offByMachine = new Map<string, Map<string, number>>();
     let noStandard = 0;
     for (const e of entries) {
-      if (!e.oee) { noStandard++; continue; }
+      if (!e.oee) {
+        // an hour without program has no cycle to measure, but the time is still shown as outside the OEE
+        if (e.noProgram && !e.coOf) for (const [reason, min] of offOeeSplit(e)) {
+          offBy.set(reason, (offBy.get(reason) ?? 0) + min);
+          const mm = offByMachine.get(e.machine) ?? offByMachine.set(e.machine, new Map()).get(e.machine)!;
+          mm.set(reason, (mm.get(reason) ?? 0) + min);
+        }
+        noStandard++; continue;
+      }
       add(groups.pn, e.pn, e.oee);
       // a co-product runs in the same shots as its main PN: the machine time is counted once, by the main PN
       if (e.coOf) continue;
@@ -426,7 +459,16 @@ export async function productionRoutes(app: FastifyInstance) {
       add(groups.machine, e.machine, e.oee);
       add(groups.shift, e.shift ?? 'Fora do turno', e.oee);
       add(groups.bucket, bucketOf(e.start), e.oee);
-      if (e.otherStopMinutes) { const s = e.stops.find((x) => x.source === 'outro'); otherBy.set(e.otherStopReason ?? 'Sem motivo', (otherBy.get(e.otherStopReason ?? 'Sem motivo') ?? 0) + (s?.minutes ?? 0)); }
+      for (const [reason, min] of otherStopSplit(e)) {
+        otherBy.set(reason, (otherBy.get(reason) ?? 0) + min);
+        const mm = otherByMachine.get(e.machine) ?? otherByMachine.set(e.machine, new Map()).get(e.machine)!;
+        mm.set(reason, (mm.get(reason) ?? 0) + min);
+      }
+      for (const [reason, min] of offOeeSplit(e)) {
+        offBy.set(reason, (offBy.get(reason) ?? 0) + min);
+        const mm = offByMachine.get(e.machine) ?? offByMachine.set(e.machine, new Map()).get(e.machine)!;
+        mm.set(reason, (mm.get(reason) ?? 0) + min);
+      }
       if (e.status === 'divergencia' && !e.reason && !e.gapKind && e.unjustifiedPieces) scrapBy.set('Sem defeito informado', (scrapBy.get('Sem defeito informado') ?? 0) + e.unjustifiedPieces);
       if (e.gapKind === 'refugo' && e.scrapPieces) scrapBy.set(e.reason ?? 'Sem motivo', (scrapBy.get(e.reason ?? 'Sem motivo') ?? 0) + e.scrapPieces);
       if (e.gapKind !== 'refugo' && e.reason && e.status === 'divergencia') rhythmBy.set(e.reason, (rhythmBy.get(e.reason) ?? 0) + (e.unjustifiedMin ?? 0));
@@ -445,6 +487,7 @@ export async function productionRoutes(app: FastifyInstance) {
     if (hourly) for (let h = 0; h < 24; h++) buckets.push(`${String(h).padStart(2, '0')}:00`);
     else for (let d = from; d <= to; d = d.plus({ days: 1 })) buckets.push(d.toISODate()!);
     const sortMachines = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true });
+    const byReason = (m?: Map<string, number>) => [...(m ?? [])].map(([reason, min]) => ({ reason, min: r1(min) })).filter((x) => x.min > 0).sort((a, b) => b.min - a.min);
     return {
       from: from.toISODate(), to: to.toISODate(), bucket: hourly ? 'hora' : 'dia', setup,
       shifts: shifts.map((s) => s.name),
@@ -453,11 +496,13 @@ export async function productionRoutes(app: FastifyInstance) {
         aboveStandard: entries.filter((e) => e.aboveStandard).length },
       losses: losses(total),
       series: buckets.map((k) => groups.bucket.has(k) ? pack(k, groups.bucket.get(k)!) : { key: k, oee: null, availability: null, performance: null, quality: null, plannedMin: 0, good: 0, scrap: 0, entries: 0, lossMin: 0 }),
-      byMachine: [...groups.machine].sort((a, b) => sortMachines(a[0], b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t) })),
+      byMachine: [...groups.machine].sort((a, b) => sortMachines(a[0], b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t),
+        otherStopByReason: byReason(otherByMachine.get(k)), offOeeByReason: byReason(offByMachine.get(k)) })),
       byShift: [...groups.shift].sort((a, b) => a[0].localeCompare(b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t) })),
       byPn: [...groups.pn].map(([k, t]) => pack(k, t)).sort((a, b) => b.lossMin - a.lossMin).slice(0, 15),
       scrapByReason: [...scrapBy].map(([reason, pieces]) => ({ reason, pieces })).sort((a, b) => b.pieces - a.pieces),
-      otherStopByReason: [...otherBy].map(([reason, min]) => ({ reason, min: r1(min) })).sort((a, b) => b.min - a.min),
+      otherStopByReason: byReason(otherBy),
+      offOeeByReason: byReason(offBy),
       rhythmByReason: [...rhythmBy].map(([reason, min]) => ({ reason, min: r1(min) })).sort((a, b) => b.min - a.min),
     };
   });

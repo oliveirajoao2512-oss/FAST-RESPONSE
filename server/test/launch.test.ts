@@ -68,4 +68,19 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     expect((await lider.post('/api/producao/lancamento', { machine: '12', start: future, items: [{ pn: '10009990001', good: 10 }] })).status).toBe(400);
     expect((await lider.post('/api/producao/lancamento', { machine: '12', start, items: [{ pn: '10009990001', good: 10 }], stops: { 4: 50, 2: 20 } })).status).toBe(400);
   });
+
+  it('código 10 conta no OEE e o painel separa a parada por código', async () => {
+    const s4 = DateTime.fromISO(start).plus({ hours: 3 }).toISO()!;
+    const r = await lider.post('/api/producao/lancamento', { machine: '12', start: s4, items: [{ pn: '10009990001', good: 10 }], stops: { 10: 20, 8: 10, 2: 15 } });
+    expect(r.status).toBe(201);
+    expect(r.body.entries[0]).toMatchObject({ breakMin: 15, stopMin: 30, otherStopReason: '08 Falta de mão de obra (10 min) · 10 Máquina não atinge o ciclo (20 min)' });
+    const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=12`);
+    expect(o.status).toBe(200);
+    const m = o.body.byMachine[0];
+    expect(m.otherStopByReason).toEqual(expect.arrayContaining([{ reason: '10 Máquina não atinge o ciclo', min: 20 }, { reason: '08 Falta de mão de obra', min: 10 }]));
+    expect(o.body.offOeeByReason).toEqual(expect.arrayContaining([{ reason: '02 Refeição', min: 15 }, { reason: '01 Sem programação', min: 60 }]));
+    const c = await gestor.get(`/api/producao/conferencia?from=2026-11-25&to=2026-11-25&machine=12`);
+    expect(c.body.entries.find((e: any) => e.start && new Date(e.start).toISOString() === new Date(s4).toISOString())).toMatchObject({ stopCodes: { 10: 20, 8: 10, 2: 15 }, noProgram: false });
+  });
 });
+

@@ -3,10 +3,11 @@ import { AlertTriangle, ArrowLeft, ChevronRight, Flame, Info, X } from 'lucide-r
 import { DateTime } from 'luxon';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { OEE_TARGET } from '@shared/production';
+import { LAUNCH_STOP_CODES, OEE_TARGET } from '@shared/production';
 import { Bars, Mini, Panel, PERIODS, Pick, rangeOf, type PeriodKey } from '../components/os/Analytics';
 import { cx, Empty, ErrorBox, Input, Spinner } from '../components/ui';
 import { get, qs } from '../lib/api';
+import { tz } from '../lib/format';
 import { LOSS_COLOR, Stacks, TimeSplit, Trend, type Oee } from './ProductionOee';
 
 /**
@@ -103,7 +104,7 @@ export function ProductionPanel() {
             <PriorityList rows={d.priority} closed={closed} onPick={setOpen} />
           </Panel>
           <Panel className="xl:col-span-2" title="Para onde foi o tempo planejado" sub={o.data ? `OEE ${pc(o.data.totals.oee, 1)} · meta ${pc(OEE_TARGET)}${prio ? ' · todas as peças' : ''}` : undefined}>
-            {o.data && o.data.totals.entries > 0 ? <TimeSplit planned={o.data.totals.plannedMin} good={o.data.totals.plannedMin - o.data.totals.lossMin} losses={o.data.losses} />
+            {o.data && o.data.totals.entries > 0 ? <TimeSplit planned={o.data.totals.plannedMin} good={o.data.totals.plannedMin - o.data.totals.lossMin} losses={o.data.losses} other={o.data.otherStopByReason} off={o.data.offOeeByReason} />
               : o.isLoading ? <Spinner /> : <Empty>Nenhum apontamento com ciclo padrão.</Empty>}
           </Panel>
         </div>
@@ -145,7 +146,7 @@ export function ProductionPanel() {
         </p>
       </>)}
 
-      {open && d && <MachineDrill machine={open} d={d} oee={o.data} closed={closed} onClose={() => setOpen(null)} />}
+      {open && d && <MachineDrill machine={open} d={d} oee={o.data} closed={closed} shift={shiftName} pn={pn || undefined} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -322,7 +323,7 @@ function HeatGrid({ d, onPick }: { d: PanelData; onPick: (m: string) => void }) 
 }
 
 /** side panel of one machine: its PNs (plan × real, priority, note), its OEE and where its time went */
-function MachineDrill({ machine, d, oee, closed, onClose }: { machine: string; d: PanelData; oee?: Oee; closed: boolean; onClose: () => void }) {
+function MachineDrill({ machine, d, oee, closed, shift, pn, onClose }: { machine: string; d: PanelData; oee?: Oee; closed: boolean; shift?: string; pn?: string; onClose: () => void }) {
   const [shown, setShown] = useState(false);
   useEffect(() => { const t = requestAnimationFrame(() => setShown(true)); return () => cancelAnimationFrame(t); }, []);
   const close = () => { setShown(false); setTimeout(onClose, 180); };
@@ -373,10 +374,119 @@ function MachineDrill({ machine, d, oee, closed, onClose }: { machine: string; d
             ) : <Empty>Sem plano nem apontamento.</Empty>}
           </Mini>
           <Mini title="Para onde foi o tempo">
-            {o ? <TimeSplit planned={o.plannedMin} good={o.plannedMin - o.lossMin} losses={o.losses} /> : <Empty>Sem apontamento com ciclo padrão.</Empty>}
+            {o ? <TimeSplit planned={o.plannedMin} good={o.plannedMin - o.lossMin} losses={o.losses} other={o.otherStopByReason} off={o.offOeeByReason} /> : <Empty>Sem apontamento com ciclo padrão.</Empty>}
+          </Mini>
+          <Mini title="Hora a hora (o que o líder lançou)">
+            <HourLog machine={machine} from={d.from} to={d.to} shift={shift} pn={pn} />
           </Mini>
         </div>
       </aside>
+    </div>
+  );
+}
+
+interface LogStop { source: string; sourceLabel: string; label: string; minutes: number }
+interface LogEntry {
+  id: string; machine: string; pn: string; shift: string | null; start: string; end: string; leader: string; quantity: number;
+  expected: number | null; status: string; stops: LogStop[]; scrapPieces: number | null; reason: string | null; gapKind: string | null;
+  breakMin: number | null; stopCodes: Record<string, number> | null; noProgram: boolean; coOf?: string | null; otherStopReason: string | null;
+}
+const LOG_STATUS: Record<string, [string, string]> = {
+  meta: ['#0f9d8a', 'na meta'], justificada: ['#d99a00', 'falta explicada'], divergencia: ['#d03b3b', 'falta sem motivo'],
+  sem_padrao: ['#9aa3ad', 'sem ciclo padrão'], sem_programacao: ['#9aa3ad', 'sem programação'], faltou: ['#d03b3b', 'hora não lançada'],
+};
+const codeLabel = (c: { code: number; name: string }) => `${String(c.code).padStart(2, '0')} ${c.name}`;
+
+/** what each stop of the hour was, by the code the leader typed (OS/OA/setup found by the system come with their source) */
+function stopsOf(e: LogEntry): string[] {
+  const out: string[] = [];
+  const codes = LAUNCH_STOP_CODES.filter((c) => (e.stopCodes?.[c.code] ?? 0) > 0);
+  if (codes.length) for (const c of codes) out.push(`${codeLabel(c)} ${e.stopCodes![c.code]} min${c.oee ? '' : ' (fora do OEE)'}`);
+  else if (e.breakMin) out.push(`Refeição / pausa ${Math.round(e.breakMin)} min (fora do OEE)`);
+  for (const s of e.stops) {
+    if (s.minutes < 0.5) continue;
+    if (s.source === 'outro') { if (!codes.length) out.push(`${e.otherStopReason ?? s.label} ${Math.round(s.minutes)} min`); }
+    else out.push(`${s.sourceLabel}: ${s.label} ${Math.round(s.minutes)} min`);
+  }
+  return out;
+}
+
+/** every reported hour of the machine in the period, with the hours missing inside each shift */
+function HourLog({ machine, from, to, shift, pn }: { machine: string; from: string; to: string; shift?: string; pn?: string }) {
+  const r = useQuery<{ entries: LogEntry[] }>({ queryKey: ['producao', 'conferencia', 'maquina', machine, from, to], queryFn: () => get(`/api/producao/conferencia${qs({ from, to, machine })}`) });
+  if (r.error) return <ErrorBox error={r.error} onRetry={() => r.refetch()} />;
+  if (!r.data) return <Spinner />;
+  const z = tz();
+  const list = r.data.entries.filter((e) => (!shift || e.shift === shift) && (!pn || e.pn.toUpperCase() === pn.toUpperCase()))
+    .sort((a, b) => +new Date(a.start) - +new Date(b.start) || a.pn.localeCompare(b.pn));
+  if (!list.length) return <Empty>Nenhuma hora lançada nesta máquina no período.</Empty>;
+  // runs of one shift: consecutive hours with the same shift name; a gap of whole hours inside a run is a missing launch
+  type Row = { kind: 'e'; e: LogEntry } | { kind: 'gap'; start: number };
+  const groups: { title: string; rows: Row[]; made: number; meta: number }[] = [];
+  let last: LogEntry | null = null;
+  for (const e of list) {
+    const t = +new Date(e.start);
+    const lt = last ? +new Date(last.start) : 0;
+    if (!last || last.shift !== e.shift || t - lt > 10 * 3600e3) {
+      const d0 = DateTime.fromISO(e.start, { zone: z });
+      groups.push({ title: `${d0.toFormat('dd/MM')} · ${e.shift ?? 'fora do turno'}`, rows: [], made: 0, meta: 0 });
+    } else for (let h = lt + 3600e3; h < t; h += 3600e3) groups[groups.length - 1].rows.push({ kind: 'gap', start: h });
+    const g = groups[groups.length - 1];
+    g.rows.push({ kind: 'e', e });
+    g.made += e.quantity;
+    g.meta += e.expected ?? 0;
+    last = e;
+  }
+  const hh = (ms: number) => DateTime.fromMillis(ms, { zone: z }).toFormat('HH:mm');
+  return (
+    <div className="space-y-3">
+      {groups.map((g) => (
+        <div key={g.title}>
+          <div className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-semibold text-gray-800">{g.title}</span><span className="text-gray-500">{n0(g.made)} peças boas{g.meta ? ` de ${n0(g.meta)} na meta das horas` : ''}</span></div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead><tr className="text-left text-[11px] uppercase tracking-wide text-gray-500"><th className="py-1 pr-2">Hora</th><th className="pr-2">PN</th><th className="pr-2 text-right">Feito / meta</th><th className="pr-2 text-right">Refugo</th><th className="pr-2">Paradas e motivo</th><th>Líder</th></tr></thead>
+              <tbody>
+                {g.rows.map((row) => {
+                  if (row.kind === 'gap') {
+                    return (
+                      <tr key={`gap-${row.start}`} className="border-t border-gray-100 bg-red-50/60 text-red-800">
+                        <td className="py-1.5 pr-2 tabular">{hh(row.start)}</td>
+                        <td colSpan={5} className="pr-2"><span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: LOG_STATUS.faltou[0] }} />Hora não lançada</span></td>
+                      </tr>
+                    );
+                  }
+                  const e = row.e;
+                  const st = e.noProgram ? 'sem_programacao' : e.status;
+                  const [color, label] = LOG_STATUS[st] ?? ['#9aa3ad', st];
+                  const stops = e.noProgram ? ['01 Sem programação (fora do OEE)'] : stopsOf(e);
+                  const scrapTxt = e.gapKind === 'refugo' && e.reason ? e.reason.replace(/^Refugo:\s*/, '') : null;
+                  return (
+                    <tr key={e.id} className="border-t border-gray-100 align-top">
+                      <td className="whitespace-nowrap py-1.5 pr-2 tabular">
+                        <span className="inline-flex items-center gap-1.5" title={label}><i className="h-2 w-2 rounded-full" style={{ background: color }} />{hh(+new Date(e.start))}</span>
+                      </td>
+                      <td className="whitespace-nowrap pr-2">{e.noProgram ? '—' : e.pn}{e.coOf && <div className="text-[11px] text-gray-500">co-produto</div>}</td>
+                      <td className="whitespace-nowrap pr-2 text-right tabular"><b>{n0(e.quantity)}</b>{e.expected != null && !e.noProgram ? <span className="text-gray-500"> / {n0(e.expected)}</span> : null}</td>
+                      <td className="pr-2 text-right tabular" title={scrapTxt ?? undefined}>{e.scrapPieces ? n0(e.scrapPieces) : '—'}</td>
+                      <td className="pr-2 text-gray-700">
+                        {stops.length ? stops.map((t) => <div key={t}>{t}</div>) : <span className="text-gray-400">—</span>}
+                        {scrapTxt && <div className="text-[11px] text-gray-500">Refugo: {scrapTxt}</div>}
+                        {e.reason && e.gapKind !== 'refugo' && <div className="text-[11px] text-gray-500">Motivo: {e.reason}</div>}
+                        {st === 'divergencia' && !e.reason && <div className="text-[11px] font-medium text-red-700">falta sem motivo</div>}
+                      </td>
+                      <td className="whitespace-nowrap text-gray-600">{e.leader}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-500">
+        {(['meta', 'justificada', 'divergencia', 'sem_programacao', 'faltou'] as const).map((k) => <span key={k} className="flex items-center gap-1"><i className="h-2 w-2 rounded-full" style={{ background: LOG_STATUS[k][0] }} />{LOG_STATUS[k][1]}</span>)}
+      </div>
     </div>
   );
 }
