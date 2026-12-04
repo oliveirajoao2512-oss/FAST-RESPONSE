@@ -150,6 +150,12 @@ export function ProductionPanel() {
           </Panel>
         )}
 
+        {!!o.data?.complements?.length && (
+          <Panel title="Ordens complementadas pelos líderes" sub="a OS/OA fechou antes da máquina voltar: o líder completou o tempo na hora lançada (a ordem não muda)">
+            <Complements rows={o.data.complements} onPick={setOpen} />
+          </Panel>
+        )}
+
         <Panel title="Apontamentos hora a hora" sub="cada quadrado é uma hora apontada · verde na meta, azul justificada por parada, vermelho com tempo sem motivo">
           <HeatGrid d={d} onPick={setOpen} />
         </Panel>
@@ -502,6 +508,33 @@ function HourLog({ machine, from, to, shift, pn, missing }: { machine: string; f
       ))}
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-500">
         {(['meta', 'justificada', 'divergencia', 'sem_programacao', 'faltou'] as const).map((k) => <span key={k} className="flex items-center gap-1"><i className="h-2 w-2 rounded-full" style={{ background: LOG_STATUS[k][0] }} />{LOG_STATUS[k][1]}</span>)}
+      </div>
+    </div>
+  );
+}
+
+/** the leaders' complements of OS/OA time, per order: who closed early and how much the leader added */
+function Complements({ rows, onPick }: { rows: NonNullable<Oee['complements']>; onPick: (m: string) => void }) {
+  const z = tz();
+  const total = rows.reduce((a, r) => a + r.min, 0);
+  return (
+    <div>
+      <div className="mb-2 text-sm text-gray-600"><b className="tabular text-gray-900">{rows.length}</b> {rows.length === 1 ? 'hora' : 'horas'} · <b className="tabular text-gray-900">{n0(total)} min</b> acrescentados</div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]">
+          <thead><tr className="text-left text-[11px] uppercase tracking-wide text-gray-500"><th className="py-1 pr-2">Quando</th><th className="pr-2">Máquina</th><th className="pr-2">Ordem</th><th className="pr-2 text-right">+ líder</th><th>Líder</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.machine}|${r.start}|${r.ref}`} className="border-t border-gray-100">
+                <td className="whitespace-nowrap py-1.5 pr-2 tabular">{DateTime.fromISO(r.start, { zone: z }).toFormat('dd/MM HH:mm')}</td>
+                <td className="pr-2"><button onClick={() => onPick(r.machine)} className="hover:underline">Máq. {r.machine}</button></td>
+                <td className="pr-2">{/^O[SA]/i.test(r.ref) ? r.ref : `${r.source === 'ajuste' ? 'OA' : 'OS'} ${r.ref}`}</td>
+                <td className="pr-2 text-right tabular font-semibold">+{r.min} min</td>
+                <td className="text-gray-600">{r.leader}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

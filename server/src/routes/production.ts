@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  addOee, COMPLEMENT_SUFFIX, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
@@ -96,18 +96,26 @@ export async function loadStops(machines: string[], from: Date, to: Date) {
   const byMachine = new Map<string, StopInput[]>(keys.map((k) => [k, []]));
   if (!keys.length) return { byMachine, setup: null as null | { ok: boolean; error: string | null } };
   const now = Date.now();
+  // double-head machines: the orders of the other head are read too
+  const withTwins = [...new Set([...keys, ...keys.map(twinHead).filter((k): k is string => !!k)])];
   const orders = await q<any>(
-    `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, left(w.description, 80) AS description
+    `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, w.component, left(w.description, 80) AS description
        FROM work_orders w
       WHERE w.machine_stopped AND w.location_type = 'maquina' AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
         AND w.status NOT IN ('cancelada', 'recusada', 'em_analise', 'programada')
-        AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`, [keys, from, to]);
+        AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`, [withTwins, from, to]);
   for (const o of orders) {
-    byMachine.get(machineKey(o.asset_ref))?.push({
+    const stop: StopInput = {
       source: o.domain === 'ajuste' ? 'ajuste' : 'manutencao', ref: o.code,
       label: `${o.code} · ${o.description ?? ''}`.trim(),
       start: new Date(o.opened_at).getTime(), end: o.finished_at ? new Date(o.finished_at).getTime() : now,
-    });
+    };
+    const own = machineKey(o.asset_ref);
+    byMachine.get(own)?.push(stop);
+    // the other head stops too, unless the OS is on a dispositivo / trim die of this head
+    const twin = twinHead(own);
+    const toolOnly = o.domain !== 'ajuste' && (o.component === 'dispositivo' || o.component === 'trim_die');
+    if (twin && !toolOnly) byMachine.get(twin)?.push({ ...stop, label: `${stop.label} (aberta no cabeçote ${own})` });
   }
   // a setup can start the day before and hold the machine into the period
   const snap = await setupSnapshot(from.getTime() - 36 * 3600_000, to.getTime());
@@ -145,6 +153,24 @@ export function offOeeSplit(e: { start: string | Date; end: string | Date; stopC
   return e.breakMin ? [['Refeição / pausa', e.breakMin]] : [];
 }
 
+/**
+ * The leader's complement of an order (João, 04/12/2026): the minutes run right after the order closed (or from the start
+ * of the hour), inside the hour, with the order's own source, so an adjustment stays an adjustment.
+ */
+function withComplements(r: any, stops: StopInput[]): StopInput[] {
+  const extra = (r.stop_extra ?? {}) as Record<string, number>;
+  const a = +new Date(r.period_start), b = +new Date(r.period_end);
+  const out = [...stops];
+  for (const [ref, min] of Object.entries(extra)) {
+    const s = stops.find((x) => x.ref === ref);
+    if (!s || !(min > 0)) continue;
+    const start = Math.min(Math.max(s.end, a), b);
+    const end = Math.min(start + min * 60_000, b);
+    if (end > start) out.push({ source: s.source, ref: `${ref}${COMPLEMENT_SUFFIX}`, label: `${s.label} · complemento do líder +${min} min`, start, end });
+  }
+  return out;
+}
+
 /** each report with its meta × real and the stops that explain the difference (read now, never copied) */
 export async function evaluateEntries(rows: any[], userId: string, manager: boolean) {
     // a report saved before its standard existed uses today's standard (and says so)
@@ -163,7 +189,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
       const cavities = r.cavities ?? lateStd?.cavities ?? null;
       const c = checkProduction({
         start: +new Date(r.period_start), end: +new Date(r.period_end), quantity: r.quantity,
-        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: (byMachine.get(machineKey(r.machine)) ?? []).filter((s: StopInput) => !(r.ignored_stops ?? []).includes(s.ref)),
+        cycleSeconds: cycle, cavities, breakMin: r.break_minutes, stops: withComplements(r, (byMachine.get(machineKey(r.machine)) ?? []).filter((s: StopInput) => !(r.ignored_stops ?? []).includes(s.ref))),
         otherStop: r.other_stop_minutes ? { minutes: r.other_stop_minutes, reason: r.other_stop_reason ?? 'Parada sem OS', ref: `informada-${r.id}` } : null,
       });
       return {
@@ -176,7 +202,7 @@ export async function evaluateEntries(rows: any[], userId: string, manager: bool
         gapKind: (r.gap_kind ?? null) as GapKind | null, scrapPieces: r.scrap_pieces ?? null,
         breakStart: r.break_start ?? null, breakEnd: r.break_end ?? null,
         otherStopMinutes: r.other_stop_minutes ?? null, otherStopReason: r.other_stop_reason ?? null,
-        stopCodes: (r.stop_codes ?? null) as Record<string, number> | null, scrapCodes: (r.scrap_codes ?? null) as Record<string, number> | null,
+        stopCodes: (r.stop_codes ?? null) as Record<string, number> | null, stopExtra: (r.stop_extra ?? null) as Record<string, number> | null, scrapCodes: (r.scrap_codes ?? null) as Record<string, number> | null,
         noProgram: !!r.no_program, origin: r.origin ?? null,
         oee: oeeParts(c, { kind: r.gap_kind ?? null, scrap: r.scrap_pieces ?? null, reason: r.gap_reason }),
         message: c.status === 'divergencia' && !r.gap_reason ? UNJUSTIFIED_MESSAGE : null,
@@ -441,6 +467,7 @@ export async function productionRoutes(app: FastifyInstance) {
     const otherBy = new Map<string, number>();
     const otherByMachine = new Map<string, Map<string, number>>();
     const rhythmByMachine = new Map<string, Map<string, number>>();
+    const complements: { machine: string; start: string; ref: string; source: string; min: number; counted: number; leader: string; pn: string }[] = [];
     const offBy = new Map<string, number>();
     const offByMachine = new Map<string, Map<string, number>>();
     let noStandard = 0;
@@ -461,6 +488,12 @@ export async function productionRoutes(app: FastifyInstance) {
       add(groups.machine, e.machine, e.oee);
       add(groups.shift, e.shift ?? 'Fora do turno', e.oee);
       add(groups.bucket, bucketOf(e.start), e.oee);
+      // the leaders' complements of OS/OA time (João: shown in the indicator with the minutes added)
+      for (const [ref, min] of Object.entries(e.stopExtra ?? {})) {
+        const st = e.stops.find((x) => x.ref === `${ref}${COMPLEMENT_SUFFIX}`);
+        if (!st || !(min > 0) || complements.some((c) => c.machine === e.machine && c.ref === ref && +new Date(c.start) === +new Date(e.start))) continue;
+        complements.push({ machine: e.machine, start: e.start, ref, source: st.source, min, counted: Math.round(st.minutes), leader: e.leader, pn: e.pn });
+      }
       for (const [reason, min] of otherStopSplit(e)) {
         otherBy.set(reason, (otherBy.get(reason) ?? 0) + min);
         const mm = otherByMachine.get(e.machine) ?? otherByMachine.set(e.machine, new Map()).get(e.machine)!;
@@ -516,6 +549,7 @@ export async function productionRoutes(app: FastifyInstance) {
         pendingReason: entries.filter((e) => e.status === 'divergencia' && !e.reason).length,
         aboveStandard: entries.filter((e) => e.aboveStandard).length, missingHours: missing.length },
       missing: missing.slice(0, 3000),
+      complements: complements.sort((a, b) => +new Date(b.start) - +new Date(a.start)).slice(0, 500),
       losses: losses(total),
       series: buckets.map((k) => groups.bucket.has(k) ? pack(k, groups.bucket.get(k)!) : { key: k, oee: null, availability: null, performance: null, quality: null, plannedMin: 0, good: 0, scrap: 0, entries: 0, lossMin: 0 }),
       byMachine: [...groups.machine].sort((a, b) => sortMachines(a[0], b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t),

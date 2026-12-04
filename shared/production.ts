@@ -300,10 +300,26 @@ export const LAUNCH_STOP_CODES = [
   { code: 9, name: 'Falta de matéria-prima', oee: true },
   // no minutes (João, 04/12/2026): what is missing in the hour becomes performance loss ("perda de ritmo")
   { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: 'ritmo' },
+  // the machine waited after (or without) an order: João's leaders asked for them back, 04/12/2026
+  { code: 12, name: 'Aguardando processo', oee: true },
+  { code: 13, name: 'Aguardando manutenção', oee: true },
   // João, 04/12/2026: spare parts (PA) often run with worn tooling; what is missing leaves the planned time, not the OEE
   { code: 11, name: 'Itens PA (reposição)', oee: false, auto: 'fora' },
 ] as const;
 export const PA_CODE = 11;
+
+/**
+ * Double-head machines (João, 04/12/2026): 17A/17B, 18A/18B, 19A/19B and 21A/21B are the two heads of one machine.
+ * An OS/OA with the machine stopped stops both heads; an OS on a dispositivo or trim die stops only the head it was
+ * opened on.
+ */
+export const DOUBLE_HEADS = ['17', '18', '19', '21'];
+export function twinHead(key: string): string | null {
+  const m = /^(\d+)([AB])$/.exec(key.trim().toUpperCase().replace(/\s+/g, ''));
+  return m && DOUBLE_HEADS.includes(m[1]) ? `${m[1]}${m[2] === 'A' ? 'B' : 'A'}` : null;
+}
+/** a leader's complement of an order's time inside one hour (the order closed earlier than the machine came back) */
+export const COMPLEMENT_SUFFIX = '#lider';
 export const SLOW_CYCLE_CODE = 10;
 export const SLOW_CYCLE_REASON = '10 Máquina não atinge o ciclo';
 /** scrap letters: list 1 for the blow-moulding machines, list 2 for the assembly lines */

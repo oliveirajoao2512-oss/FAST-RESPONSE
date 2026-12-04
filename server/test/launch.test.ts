@@ -6,7 +6,7 @@ import { missingHours } from '../src/services/missingHours.js';
 import { getConfig } from '../src/settings.js';
 import { resetMaintenanceAreaCache } from '../src/routes/workOrders.js';
 import { setSetupFetcher } from '../src/services/setups.js';
-import { Client, createUser, setup } from './helpers.js';
+import { areaId, Client, createUser, setup } from './helpers.js';
 
 describe('novo apontamento: lançamento por máquina e hora', () => {
   let ctx: Awaited<ReturnType<typeof setup>>;
@@ -110,6 +110,32 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     expect(r.body.entries[0]).toMatchObject({ breakMin: 20, plannedMin: 40, stopMin: 0, status: 'meta' });
     const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=12`);
     expect(o.body.offOeeByReason).toEqual(expect.arrayContaining([{ reason: '11 Itens PA (reposição)', min: 20 }]));
+  });
+
+  it('cabeçote duplo: OS de máquina vale para os dois lados, de dispositivo só para o lado aberto; líder completa a ordem', async () => {
+    const prod = await areaId('producao');
+    const h = DateTime.fromISO(start).plus({ hours: 5 });
+    const at = (m: number) => h.plus({ minutes: m }).toJSDate();
+    for (const m of ['17A', '17B']) expect((await gestor.put('/api/producao/padroes', { machine: m, pn: `1000999${m}`, cycleSeconds: 60, cavities: 1 })).status).toBe(200);
+    const os = await operador.post('/api/os', { areaId: prod, location: 'maquina', assetRef: '17A', component: 'maquina', kind: 'mecanica', machineStopped: true, description: 'Vazamento' });
+    expect(os.status).toBe(201);
+    await q(`UPDATE work_orders SET opened_at = $2, finished_at = $3, status = 'finalizada' WHERE id = $1`, [os.body.id, at(0), at(20)]);
+    const dev = await operador.post('/api/os', { areaId: prod, location: 'maquina', assetRef: '17A', component: 'dispositivo', kind: 'mecanica', machineStopped: true, description: 'Trim die' });
+    expect(dev.status).toBe(201);
+    await q(`UPDATE work_orders SET opened_at = $2, finished_at = $3, status = 'finalizada' WHERE id = $1`, [dev.body.id, at(20), at(30)]);
+
+    // 17B: only the machine OS (20 min); the leader completes it with +15 min (the machine came back later)
+    const b = await lider.post('/api/producao/lancamento', { machine: '17B', start: h.toISO(), items: [{ pn: '100099917B', good: 25 }], extra: { [os.body.code]: 15 } });
+    expect(b.status).toBe(201);
+    expect(b.body.entries[0]).toMatchObject({ stopMin: 35, status: 'justificada' });
+    expect(b.body.entries[0].stops.map((x: any) => [x.ref, Math.round(x.minutes)])).toEqual([[os.body.code, 20], [`${os.body.code}#lider`, 15]]);
+    // 17A: both orders (30 min)
+    const a = await lider.post('/api/producao/lancamento', { machine: '17A', start: h.toISO(), items: [{ pn: '100099917A', good: 30 }] });
+    expect(a.body.entries[0]).toMatchObject({ stopMin: 30, status: 'justificada' });
+
+    const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=17B`);
+    expect(o.body.complements).toEqual([expect.objectContaining({ machine: '17B', ref: os.body.code, source: 'manutencao', min: 15 })]);
+    expect(o.body.byMachine[0].losses.find((l: any) => l.key === 'manutencao').min).toBe(35);
   });
 });
 

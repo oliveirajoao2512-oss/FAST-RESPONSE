@@ -31,6 +31,7 @@ export interface Oee {
   otherStopByReason: Reason[];
   offOeeByReason?: Reason[];
   missing?: { machine: string; start: string; shift: string }[];
+  complements?: { machine: string; start: string; ref: string; source: string; min: number; counted: number; leader: string; pn: string }[];
 }
 
 // one fixed color per kind of time, in this order everywhere (never by rank)

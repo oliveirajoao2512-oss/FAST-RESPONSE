@@ -25,7 +25,7 @@ interface ShiftData {
   machines: { code: string; key: string }[]; assemblies: { code: string; key: string }[];
   planLines: PlanLine[]; fullPlan: FullLine[]; hours: { start: string; rows: HourRow[] }[]; stops: Stop[];
   standards: { machine: string; pn: string; cycleSeconds: number; cavities: number }[];
-  entries: { id: string; machine: string; key: string; pn: string; start: string; good: number; scrap: Record<string, number>; stops: Record<string, number>; ignored: string[]; noProgram: boolean; origin: string }[];
+  entries: { id: string; machine: string; key: string; pn: string; start: string; good: number; scrap: Record<string, number>; stops: Record<string, number>; extra?: Record<string, number>; ignored: string[]; noProgram: boolean; origin: string }[];
   told: { key: string; pn: string; cycle: number | null; cavities: number }[];
 }
 
@@ -41,13 +41,15 @@ const STOP_CODES = [
   { code: 9, name: 'Falta de matéria-prima', oee: true },
   { code: 10, name: 'Máquina não atinge o ciclo', oee: true, auto: 'ritmo', hint: 'o que faltar vira perda de ritmo' },
   { code: 11, name: 'Itens PA (reposição)', oee: false, auto: 'fora', hint: 'o que faltar sai do OEE' },
+  { code: 12, name: 'Aguardando processo', oee: true },
+  { code: 13, name: 'Aguardando manutenção', oee: true },
 ] as const;
 const DEFECTS_SOPRO: [string, string][] = [['A', 'Contaminação'], ['B', 'Excesso de material interno'], ['C', 'Dimensões fora do especificado'], ['D', 'Deformação de peças / travas / orelhas'], ['E', 'Corte de faca pelo operador'], ['F', 'Danificadas pelo trim die'], ['G', 'Contração excessiva'], ['H', 'Parison grudando na peça'], ['I', 'Riscos externos excessivos'], ['J', 'Apresentando colapso'], ['K', 'Excesso de rebarbas / bocal'], ['L', 'Schimidt gap / Konegen gap / oil canning'], ['M', 'Peso fora do especificado'], ['N', 'Defeitos na área de transição'], ['O', 'Problemas com o molde'], ['P', 'Datadores ilegíveis'], ['Q', 'Falha no sopro / murcha'], ['R', 'Abrindo na linha de fechamento'], ['S', 'Rachadura externa no bocal menor']];
 const DEFECTS_MONTAGEM: [string, string][] = [['A', 'Contaminação / furo'], ['B', 'Marcas de dispositivo / acabamento'], ['C', 'Corte irregular'], ['D', 'Danificado no dispositivo'], ['E', 'Falha de solda'], ['F', 'Estanqueidade'], ['G', 'Corte de faca'], ['H', 'Furos / estampo fora'], ['I', 'Rebarbas dos estampos'], ['J', 'Abrindo linha após corte'], ['K', 'Componente'], ['L', 'Teste de qualidade'], ['M', 'Ajuste de processo / manutenção']];
 
 // ---------------------------------------------------------------- test entries (browser only)
 interface PnEntry { pn: string; good: string; scrap: Record<string, number> }
-interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string }
+interface Entry { pns: PnEntry[]; stops: Record<number, number>; ignored: string[]; noProgram: boolean; at: string; extra?: Record<string, number> }
 interface Local { entries: Record<string, Entry>; told: Record<string, { pn: string; cycle: number; cav: number }>; crew: number | null }
 interface Actions {
   launch: (code: string, start: string, e: Entry, lines: Line[]) => Promise<void>;
@@ -62,7 +64,7 @@ function fromServer(d: ShiftData, extraTold: Local['told'], crew: number | null)
     const h = d.hours.findIndex((hh) => +new Date(hh.start) === +new Date(x.start));
     if (h < 0) continue;
     const k = ekey(h, x.machine);
-    const cur = entries[k] ?? { pns: [], stops: Object.fromEntries(Object.entries(x.stops).map(([c, v]) => [Number(c), v])), ignored: x.ignored, noProgram: x.noProgram, at: x.start };
+    const cur = entries[k] ?? { pns: [], stops: Object.fromEntries(Object.entries(x.stops).map(([c, v]) => [Number(c), v])), extra: x.extra ?? {}, ignored: x.ignored, noProgram: x.noProgram, at: x.start };
     if (!x.noProgram) cur.pns.push({ pn: x.pn, good: String(x.good), scrap: x.scrap });
     entries[k] = cur;
   }
@@ -141,7 +143,7 @@ export function NewProduction({ tab, onTab: setTab, embedded }: { tab: NewTab; o
   const act: Actions = {
     launch: async (code, start, e, lines) => {
       await post('/api/producao/lancamento', {
-        machine: code, start, noProgram: e.noProgram, ignored: e.ignored,
+        machine: code, start, noProgram: e.noProgram, ignored: e.ignored, extra: e.extra ?? {},
         stops: Object.fromEntries(Object.entries(e.stops).filter(([c, v]) => c === '10' || c === '11' || Number(v) > 0).map(([c, v]) => [c, c === '10' ? 1 : c === '11' ? Math.max(1, Number(v) || 0) : v])),
         items: lines.map((l, i) => ({ pn: l.pn, good: Number(e.pns[i]?.good) || 0, scrap: e.pns[i]?.scrap ?? {}, cycleSeconds: l.told ? l.cycle : undefined, cavities: l.told ? l.cav : undefined })),
       });
@@ -422,13 +424,20 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
   const key = ekey(hourIdx, code);
   const saved = local.entries[key];
   const [lines, setLines] = useState<Line[]>(given);
-  const [e, setE] = useState<Entry>(() => saved && (saved.noProgram || saved.pns.length) ? { ...structuredClone(saved), pns: given.map((l) => saved.pns.find((p) => p.pn === l.pn) ?? { pn: l.pn, good: '', scrap: {} }) } : { pns: given.map((l) => ({ pn: l.pn, good: '', scrap: {} })), stops: {}, ignored: [], noProgram: false, at: '' });
+  const [e, setE] = useState<Entry>(() => saved && (saved.noProgram || saved.pns.length) ? { ...structuredClone(saved), pns: given.map((l) => saved.pns.find((p) => p.pn === l.pn) ?? { pn: l.pn, good: '', scrap: {} }) } : { pns: given.map((l) => ({ pn: l.pn, good: '', scrap: {} })), stops: {}, extra: {}, ignored: [], noProgram: false, at: '' });
   const [picker, setPicker] = useState<number | null>(null);
   const defects = isAssembly ? DEFECTS_MONTAGEM : DEFECTS_SOPRO;
 
   const found = d.stops.filter((s) => s.machine === mk(code) && s.end > a && s.start < b);
   const used = found.filter((s) => !e.ignored.includes(s.ref));
-  const autoMin = coveredMin(used, a, b);
+  // the leader's complement of an order runs right after it closed (or from the hour's start), as the server counts it
+  const complements = used.flatMap((s) => {
+    const min = e.extra?.[s.ref] ?? 0;
+    if (!(min > 0)) return [];
+    const st = Math.min(Math.max(s.end, a), b);
+    return [{ start: st, end: Math.min(st + min * 60_000, b) }];
+  });
+  const autoMin = coveredMin([...used, ...complements], a, b);
   const bal = balance(lines, e, autoMin);
   const ready = lines.length > 0 && bal.every((x) => x.state === 'ok' || x.state === 'justificado') && !bal[0]?.overflow;
 
@@ -439,6 +448,11 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
     try { await act.launch(code, h.start, sent, lines); onClose(); } catch (x) { setErr(errorMessage(x)); } finally { setBusy(false); }
   };
   const future = a + 3600_000 > Date.now() + 10 * 60_000;
+  const extraOf = (ref: string) => e.extra?.[ref] ?? 0;
+  const setExtra = (ref: string, min: number) => { const { [ref]: _, ...rest } = e.extra ?? {}; setE({ ...e, extra: min > 0 ? { ...rest, [ref]: min } : rest }); };
+  // minutes that would explain the pieces still missing (the slowest PN), within what is left of the hour
+  const needMin = Math.max(0, Math.min(60 - (bal[0]?.meal ?? 0) - (bal[0]?.stopMin ?? 0),
+    ...bal.map((x) => (x.rate > 0 && x.missing > 0 && x.state === 'falta' ? Math.ceil(x.missing / x.rate) : 0))));
   const setPn = (i: number, p: Partial<PnEntry>) => setE({ ...e, pns: e.pns.map((x, j) => (j === i ? { ...x, ...p } : x)) });
 
   if (!lines.length) {
@@ -518,11 +532,27 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
             {found.length === 0 ? <p className="text-sm text-gray-500">O sistema não achou OS, OA nem setup com a máquina parada nesta hora.</p> : found.map((s) => {
               const on = !e.ignored.includes(s.ref);
               return (
-                <label key={s.ref} className={cx('flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2', on ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white opacity-70')}>
+                <div key={s.ref} className="space-y-1.5">
+                <label className={cx('flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2', on ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white opacity-70')}>
                   <input type="checkbox" className="h-5 w-5 accent-amber-600" checked={on} onChange={() => setE({ ...e, ignored: on ? [...e.ignored, s.ref] : e.ignored.filter((r) => r !== s.ref) })} />
                   <span className="flex-1 text-sm"><b>{s.source === 'setup' ? 'Setup' : s.source === 'ajuste' ? 'OA' : 'OS'} · {coveredMin([s], a, b)} min</b><span className="block text-xs text-gray-600">{s.label} · {DateTime.fromMillis(s.start).setZone(tz()).toFormat('HH:mm')}–{s.end >= Date.now() - 60_000 ? 'aberta' : DateTime.fromMillis(s.end).setZone(tz()).toFormat('HH:mm')}</span></span>
                   <span className="text-xs font-medium text-gray-600">{on ? 'conta' : 'não conta'}</span>
                 </label>
+                {on && s.source !== 'setup' && (extraOf(s.ref) > 0 ? (
+                  <div className="ml-8 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50/60 px-3 py-1.5 text-sm">
+                    <span>A ordem fechou antes: complemento do líder</span>
+                    <input type="number" inputMode="numeric" min={1} max={60} value={extraOf(s.ref) || ''} aria-label={`Complemento de ${s.ref} em minutos`}
+                      onChange={(ev) => setExtra(s.ref, Math.max(0, Math.min(60, Number(ev.target.value) || 0)))}
+                      className="w-16 rounded-md border border-amber-300 bg-white px-2 py-1 text-right tabular-nums" />
+                    <span className="text-xs text-gray-500">min (conta como {s.source === 'ajuste' ? 'ajuste' : 'manutenção'})</span>
+                    <button aria-label="Tirar complemento" className="rounded p-0.5 hover:bg-amber-100" onClick={() => setExtra(s.ref, 0)}><X className="h-4 w-4" /></button>
+                  </div>
+                ) : needMin > 0 && (
+                  <button onClick={() => setExtra(s.ref, needMin)} className="ml-8 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-50">
+                    Completar {s.source === 'ajuste' ? 'a OA' : 'a OS'} com +{needMin} min
+                  </button>
+                ))}
+                </div>
               );
             })}
           </div>
