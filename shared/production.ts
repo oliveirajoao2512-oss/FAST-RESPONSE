@@ -195,8 +195,10 @@ export const LOSS_LABEL: Record<LossKey, string> = {
 /**
  * João, 04/12/2026: an hour of a planned machine (or assembly) that no leader launched counts in the OEE as planned
  * time with nothing made. Counted from this moment on, so the days before the new launch screen are not punished.
+ * Moved to 05/12 06:00 (João, 04/12/2026 15h): the montagens came into the plan in the middle of 04/12 and the T1 of
+ * that day must stay as it was measured before.
  */
-export const MISSING_HOURS_FROM = '2026-12-04T06:00:00-03:00';
+export const MISSING_HOURS_FROM = '2026-12-05T06:00:00-03:00';
 
 /** one report split into the OEE times, all in minutes of the standard cycle (`scrapMin` + `pendingMin` = all the scrap) */
 export interface OeeParts {
