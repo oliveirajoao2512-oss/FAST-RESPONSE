@@ -16,8 +16,8 @@ export const PRODUCTION_MAX_HOURS = 12;
 export const productionAccess = { adminOnly: false };
 
 /** who reports production and sees the conferência: leadership of Produção, plant manager and administrator */
-export const canReportProduction = (a: { role: string }, areaSlug: string | null | undefined) =>
-  a.role === 'admin' || (!productionAccess.adminOnly && (a.role === 'plant_manager' || ((a.role === 'lider' || a.role === 'gestor') && areaSlug === 'producao')));
+export const canReportProduction = (a: { role: string }, areaSlug: string | null | undefined, launcher = false) =>
+  a.role === 'admin' || launcher || (!productionAccess.adminOnly && (a.role === 'plant_manager' || ((a.role === 'lider' || a.role === 'gestor') && areaSlug === 'producao')));
 /** who edits the standard cycles: administrator, plant manager and the gestor of Produção */
 export const canEditStandards = (a: { role: string }, areaSlug: string | null | undefined) =>
   a.role === 'admin' || (!productionAccess.adminOnly && (a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')));
@@ -26,8 +26,8 @@ export const canEditStandards = (a: { role: string }, areaSlug: string | null | 
 export const canSeeProductionPanel = (a: { role: string }, areaSlug: string | null | undefined, granted = false) =>
   granted || canEditStandards(a, areaSlug);
 /** who opens the Produção tab: whoever reports, plus the people released in Configurações (pcp.users), who only look */
-export const canViewProduction = (a: { role: string }, areaSlug: string | null | undefined, granted = false) =>
-  granted || canReportProduction(a, areaSlug);
+export const canViewProduction = (a: { role: string }, areaSlug: string | null | undefined, granted = false, launcher = false) =>
+  granted || canReportProduction(a, areaSlug, launcher);
 
 export const machineKey = (code: string) => code.trim().toUpperCase().replace(/\s+/g, '');
 

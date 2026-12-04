@@ -33,4 +33,11 @@ describe('Configurações → PCP: pessoas liberadas uma a uma (líder de Logís
     expect((await bruno.post('/api/producao/lancamento', { machine: '12', start: '2026-11-25T08:00:00-03:00', items: [{ pn: 'X1', good: 1 }] })).status).toBe(403);
     expect((await bruno.post('/api/producao/mao-de-obra', { date: '2026-11-25', shift: 1, operators: 3 })).status).toBe(403);
   });
+
+  it('liberado para lançar: lança produção como um líder de Produção', async () => {
+    const cfg = (await admin.get('/api/admin/settings')).body.config;
+    expect((await admin.put('/api/admin/settings', { config: { ...cfg, pcp: { ...cfg.pcp, launchers: [id] } } })).status).toBe(200);
+    expect((await bruno.get('/api/auth/me')).body.user.prodLauncher).toBe(true);
+    expect((await bruno.post('/api/producao/mao-de-obra', { date: '2026-11-25', shift: 1, operators: 3 })).status).not.toBe(403);
+  });
 });

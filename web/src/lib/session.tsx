@@ -19,6 +19,8 @@ export interface Me extends Actor {
   pcpReleased?: boolean;
   /** released one by one in Configurações (pcp.users): PCP + view of Produção */
   pcpGranted?: boolean;
+  /** released one by one in Configurações (pcp.launchers): launches production */
+  prodLauncher?: boolean;
   /** Desempenho de setup released to Processos and the Plant Manager (setting pcp.setupDashboard) */
   setupDashReleased?: boolean;
 }

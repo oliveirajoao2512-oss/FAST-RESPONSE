@@ -81,7 +81,7 @@ export function ProductionPage() {
   if (opts.error) return <ErrorBox error={opts.error} onRetry={() => opts.refetch()} />;
   const o = opts.data!;
   // released people (Configurações → PCP) only look: no Lançar produção
-  const launch = canReportProduction(me, me.area?.slug);
+  const launch = canReportProduction(me, me.area?.slug, me.prodLauncher);
   const shown: Tab = !launch && tab === 'apontar' ? 'planejamento' : tab;
   return (
     <div className="mx-auto max-w-6xl space-y-4">

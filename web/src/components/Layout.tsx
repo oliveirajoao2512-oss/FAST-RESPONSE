@@ -85,7 +85,7 @@ export function Layout() {
       <NavLink to="/ajustes" className={link}>
         <SlidersHorizontal size={18} /><span className="flex-1">Ordens de Ajuste</span>{badge(waitingOa, 'Aguardando aceite')}
       </NavLink>
-      {canViewProduction(me, me.area?.slug, me.pcpGranted) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
+      {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
  {groups.pcp.tabs.length > 0 && groupLink(groups.pcp)}
       {quality && <NavLink to="/qualidade" className={link}><ClipboardCheck size={18} />Resposta Rápida</NavLink>}
       {groupLink(groups.indicadores)}

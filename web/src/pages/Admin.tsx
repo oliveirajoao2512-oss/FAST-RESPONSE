@@ -269,6 +269,8 @@ export function SettingsPage() {
         <div className="sm:col-span-2">{b('pcp.setupDashboard', 'Liberar o Desempenho de setup (Indicadores) para Processos e Plant Manager')}</div>
         <div className="sm:col-span-2">{b('pcp.released', 'Liberar: Plant Manager e gestor de Produção programam; líderes de Produção também fazem setup')}</div>
         <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.users ?? []} disabled={!editable} onChange={(v) => set('pcp.users', v)} /></div>
+        <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.launchers ?? []} disabled={!editable} onChange={(v) => set('pcp.launchers', v)}
+          title="Pessoas que também lançam produção" text="Usam o Lançar produção como os líderes de Produção (e veem Planejamento, Conferência e OEE)." /></div>
       </Section>
       <Section title="Fluxo e encerramento">
         <div className="space-y-2 sm:col-span-2">
@@ -784,15 +786,15 @@ export function AuditPage() {
 }
 
 /** PCP e Setup → people released one by one (João, 04/12/2026: the Logística leader) */
-function PcpPeople({ value, disabled, onChange }: { value: string[]; disabled: boolean; onChange: (v: string[]) => void }) {
+function PcpPeople({ value, disabled, onChange, title = 'Pessoas liberadas uma a uma', text = 'Usam o Planejamento diário e a Carga máquina como o PCP, veem a aba Produção (planejamento, conferência e OEE, sem lançar) e a Produção em Indicadores.' }: { value: string[]; disabled: boolean; onChange: (v: string[]) => void; title?: string; text?: string }) {
   const users = useQuery<any[]>({ queryKey: ['admin-users'], queryFn: () => get('/api/admin/users') });
   const [pick, setPick] = useState('');
   const all = (users.data ?? []).filter((u) => u.active && u.role !== 'admin');
   const byId = new Map((users.data ?? []).map((u) => [u.id, u]));
   return (
     <div className="space-y-2 rounded-lg border border-gray-200 p-3">
-      <p className="text-sm font-medium text-gray-800">Pessoas liberadas uma a uma</p>
-      <p className="text-xs text-gray-500">Usam o Planejamento diário e a Carga máquina como o PCP, veem a aba Produção (planejamento, conferência e OEE, sem lançar) e a Produção em Indicadores.</p>
+      <p className="text-sm font-medium text-gray-800">{title}</p>
+      <p className="text-xs text-gray-500">{text}</p>
       <div className="flex flex-wrap gap-2">
         {value.length === 0 && <span className="text-sm text-gray-400">Ninguém liberado.</span>}
         {value.map((id) => (

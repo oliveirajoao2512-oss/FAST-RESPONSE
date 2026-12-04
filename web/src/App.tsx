@@ -104,7 +104,7 @@ export function App() {
         <Route path="aprovacoes" element={<ApprovalsPage />} />
         <Route path="os" element={osPage} />
         <Route path="ajustes" element={adjPage} />
-        {canViewProduction(me, me.area?.slug, me.pcpGranted) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
+        {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         <Route path="apontamento-novo" element={<Navigate to="/producao" replace />} />
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
         {(orderAnalyticsDomains(me, me.area?.slug).length > 0 || canSeeProductionPanel(me, me.area?.slug, me.pcpGranted)) && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}

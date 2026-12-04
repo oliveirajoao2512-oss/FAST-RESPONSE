@@ -34,13 +34,14 @@ const areaSlugOf = async (u: SessionUser) =>
   u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug ?? null;
 export async function guard(u: SessionUser) {
   const slug = await areaSlugOf(u);
-  if (!canReportProduction(u, slug)) throw forbidden('O apontamento de produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
+  if (!canReportProduction(u, slug, (await getConfig()).pcp.launchers.includes(u.id))) throw forbidden('O apontamento de produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
   return slug;
 }
 /** read-only routes: also the people released in Configurações (pcp.users) */
 export async function viewGuard(u: SessionUser) {
   const slug = await areaSlugOf(u);
-  if (!canViewProduction(u, slug, pcpGranted(u, (await getConfig()).pcp.users))) throw forbidden('A Produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
+  const cfg = await getConfig();
+  if (!canViewProduction(u, slug, pcpGranted(u, cfg.pcp.users), cfg.pcp.launchers.includes(u.id))) throw forbidden('A Produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
   return slug;
 }
 
