@@ -154,6 +154,19 @@ function StartPanel({ machines, programmed, busyMachines, onDone }: { machines: 
   const inUse = !!machine && busyMachines.some((m) => mk(m) === mk(machine));
   // the machine's carga máquina: the PN must be one of them (the server refuses others)
   const carga = useQuery<{ pns: string[] }>({ queryKey: ['setup', 'carga', machine], queryFn: () => get(`/api/setup/carga${qs({ machine })}`), enabled: !!machine, staleTime: 300_000 });
+  // the closest PNs of the machine's carga máquina (João, 04/12/2026: typed 10001031804 → suggest 10001031807)
+  const near = useMemo(() => {
+    const list = [...new Set([...fromPcp.flatMap((s) => s.pn.split('/').map((x) => x.trim())), ...(carga.data?.pns ?? [])])];
+    if (pn.length < 4) return [];
+    const dist = (x: string, y: string) => {
+      const d = Array.from({ length: x.length + 1 }, (_, i) => [i, ...Array(y.length).fill(0)]);
+      for (let j = 1; j <= y.length; j++) d[0][j] = j;
+      for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+      return d[x.length][y.length];
+    };
+    const P = pn.toUpperCase();
+    return list.map((x) => ({ x, d: dist(P, x.toUpperCase()) })).filter((r) => r.d <= Math.max(3, Math.ceil(P.length / 4))).sort((a, b) => a.d - b.d).slice(0, 4).map((r) => r.x);
+  }, [pn, carga.data, fromPcp]);
   const pnOk = !machine || !carga.data || pn.length < 2 || fromPcp.some((s) => s.pn === pn) || carga.data.pns.some((x) => x.toUpperCase() === pn.toUpperCase() || x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1') === pn.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1'));
   const start = async () => {
     setBusy(true); setError(null);
@@ -177,7 +190,14 @@ function StartPanel({ machines, programmed, busyMachines, onDone }: { machines: 
           <label className="block text-xs font-bold uppercase tracking-wide text-gray-600">PN que vai entrar
             <Input value={pn} list="setup-carga" onChange={(e) => setPn(e.target.value.replace(/[.\s]/g, ''))} className={cx('mt-1 w-full !py-2.5 font-mono text-base', !pnOk && '!border-red-400')} placeholder="ex.: 10001084814" />
             <datalist id="setup-carga">{(carga.data?.pns ?? []).map((x) => <option key={x} value={x} />)}</datalist>
-            {!pnOk && <span className="mt-1 block text-xs font-semibold normal-case text-red-700">Este PN não está na carga máquina da {machine}. Confira o número.</span>}
+            {!pnOk && (
+              <span className="mt-1 block text-xs font-semibold normal-case text-red-700">
+                Este PN não está na carga máquina da {machine}.{near.length ? ' Você quis dizer:' : ' Confira o número.'}
+                {near.length > 0 && <span className="mt-1 flex flex-wrap gap-1.5">{near.map((x) => (
+                  <button key={x} type="button" onClick={() => { setPn(x); setError(null); }} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 font-mono text-sm font-bold text-emerald-800 ring-1 ring-emerald-300 hover:bg-emerald-100">{x}</button>
+                ))}</span>}
+              </span>
+            )}
           </label>
           <label className="block text-xs font-bold uppercase tracking-wide text-gray-600">Operador <span className="font-normal normal-case text-gray-400">(opcional)</span>
             <Input value={op} onChange={(e) => setOp(e.target.value)} className="mt-1 w-full !py-2.5 text-base normal-case" />
