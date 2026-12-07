@@ -150,7 +150,7 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
   for (const r of rows) {
     const std = await findStandard(r.machine, r.pn);
     if (std) { r.cycleSeconds = std.cycleSeconds; r.cavities = std.cavities; }
-    r.perHour = r.cycleSeconds ? Math.round((3600 / r.cycleSeconds) * (r.cavities || 1) * 10) / 10 : null;
+    r.perHour = r.cycleSeconds ? Math.floor((3600 / r.cycleSeconds) * (r.cavities || 1) * 10 + 1e-9) / 10 : null;
   }
   // what each machine + PN already made in this shift (the leader sees programado × feito)
   if (rows.length) {

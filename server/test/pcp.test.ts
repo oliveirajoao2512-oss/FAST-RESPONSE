@@ -16,10 +16,11 @@ const line = (machine: string, pn: string, shifts: number[], extra: Record<strin
 
 describe('regras do planejamento', () => {
   it('linha do plano que não é máquina acha a sua montagem', () => {
-    const list = ['0539.01', '492 / 493.01', '10001069614', 'ROBO 1', 'CARBOW'];
+    const list = ['0539.01', '492 / 493.01', '10001069614', 'ROBO 1', 'CARBOW', '0516'];
     expect(assemblyOf('MONT', '10001053901', list)).toEqual({ code: '0539.01', created: false });
     expect(assemblyOf('MONT', '10001049301B', list)).toEqual({ code: '492 / 493.01', created: false });
     expect(assemblyOf('MONT', '10001069614', list)).toEqual({ code: '10001069614', created: false });
+    expect(assemblyOf('MONT', '10001051601B', list)).toEqual({ code: '0516', created: false });
     expect(assemblyOf('ROBO 01', '8101003039', list)).toEqual({ code: 'ROBO 1', created: false });
     expect(assemblyOf('MONT', '10001031507', list)).toEqual({ code: '10001031507', created: true });
     expect(assemblyOf('WIP/HONDA', '10001064808', list)).toEqual({ code: 'WIP/HONDA', created: true });

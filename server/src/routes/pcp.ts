@@ -86,6 +86,9 @@ export function assemblyOf(machine: string, pn: string, list: string[]): { code:
       return cc.endsWith(suf) && cc.slice(0, -suf.length).split('/').some((x) => x.replace(/^0+/, '') === f);
     });
     if (hit) return { code: hit, created: false };
+    // a montagem registered without the suffix ("0516" for 10001051601B)
+    const bare = list.find((c) => !c.includes('.') && c.replace(/\s/g, '').split('/').some((x) => x.replace(/^0+/, '') === f));
+    if (bare) return { code: bare, created: false };
   }
   return { code: p, created: true };
 }

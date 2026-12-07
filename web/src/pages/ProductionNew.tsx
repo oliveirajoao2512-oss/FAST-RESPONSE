@@ -109,10 +109,10 @@ function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number
   return lines.map((l, i) => {
     const p = e.pns[i] ?? { good: '', scrap: {} };
     const rate = (l.perHour ?? 0) / 60;
-    const meta = Math.round(rate * (60 - meal));
+    const meta = Math.floor(rate * (60 - meal) + 1e-9);
     const good = Number(p.good) || 0;
     const scrap = Object.values(p.scrap).reduce((a, v) => a + (Number(v) || 0), 0);
-    const lost = Math.round(rate * Math.max(0, stopMin));
+    const lost = Math.floor(rate * Math.max(0, stopMin) + 1e-9);
     const gap = Math.max(0, meta - good - scrap - lost);
     const slow = slowMark ? gap : 0;
     const missing = gap - slow;
@@ -335,7 +335,7 @@ function LaunchView({ d, local, act }: { d: ShiftData; local: Local; act: Action
     const rows = h?.rows.filter((r) => mk(r.machine) === mk(code)) ?? [];
     if (rows.length) return rows.map((r) => ({ pn: r.pn, perHour: r.perHour, critical: r.critical, seq: r.seq }));
     const t = local.told[mk(code)];
-    return t ? [{ pn: t.pn, perHour: Math.round((3600 / t.cycle) * t.cav * 10) / 10, critical: false, seq: null, told: true, cycle: t.cycle, cav: t.cav }] : [];
+    return t ? [{ pn: t.pn, perHour: Math.floor((3600 / t.cycle) * t.cav * 10 + 1e-9) / 10, critical: false, seq: null, told: true, cycle: t.cycle, cav: t.cav }] : [];
   };
   // machines and assembly lines of the plan (João, 04/12: what is planned must be launched)
   const inPlan = [...d.machines, ...d.assemblies].filter((m) => h?.rows.some((r) => mk(r.machine) === m.key));
@@ -396,7 +396,7 @@ function LaunchView({ d, local, act }: { d: ShiftData; local: Local; act: Action
 function MachineCard({ code, lines, entry, stopMin, onClick }: { code: string; lines: Line[]; entry?: Entry; stopMin: number; onClick: () => void }) {
   const crit = lines.some((l) => l.critical);
   const seq = Math.min(...lines.map((l) => l.seq ?? 999));
-  const status = entry ? (entry.noProgram ? 'sem' : entry.pns.every((p, i) => Number(p.good) >= Math.round(lines[i]?.perHour ?? 0)) ? 'ok' : 'just') : 'pend';
+  const status = entry ? (entry.noProgram ? 'sem' : entry.pns.every((p, i) => Number(p.good) >= Math.floor((lines[i]?.perHour ?? 0) + 1e-9)) ? 'ok' : 'just') : 'pend';
   return (
     <button onClick={onClick} className={cx('flex flex-col gap-1.5 rounded-xl border bg-white p-3 text-left transition hover:shadow-sm',
       status === 'ok' ? 'border-emerald-300 bg-emerald-50' : status === 'just' ? 'border-amber-300 bg-amber-50' : status === 'sem' ? 'border-gray-300 bg-gray-100' : 'border-gray-200',
@@ -410,7 +410,7 @@ function MachineCard({ code, lines, entry, stopMin, onClick }: { code: string; l
       </div>
       <div className="flex flex-wrap gap-1"><Prio critical={crit} seq={seq < 999 ? seq : null} /></div>
       {lines.map((l) => <div key={l.pn} className="truncate font-mono text-xs text-gray-700">{l.pn}</div>)}
-      <div className="text-xs text-gray-500">meta <b className="text-gray-800">{lines[0]?.perHour ? nf(lines[0].perHour) : '—'}</b> pç/h{lines.length > 1 ? ' cada' : ''}</div>
+      <div className="text-xs text-gray-500">meta <b className="text-gray-800">{lines[0]?.perHour ? nf(Math.floor(lines[0].perHour + 1e-9)) : '—'}</b> pç/h{lines.length > 1 ? ' cada' : ''}</div>
       {stopMin > 0 && <div className="flex items-center gap-1 text-xs font-medium text-amber-800"><Wrench className="h-3.5 w-3.5" />{stopMin} min parada (OS/OA/setup)</div>}
     </button>
   );
@@ -462,7 +462,7 @@ function EntrySheet({ d, hourIdx, code, lines: given, local, act, isAssembly, on
   if (!lines.length) {
     return <AskPn d={d} code={code} hourLabel={hourLabel(h.start)} onClose={onClose} onPick={(pn, cycle, cav) => {
       act.tell(code, { pn, cycle, cav });
-      const l = { pn, perHour: Math.round((3600 / cycle) * cav * 10) / 10, critical: false, seq: null, told: true, cycle, cav };
+      const l = { pn, perHour: Math.floor((3600 / cycle) * cav * 10 + 1e-9) / 10, critical: false, seq: null, told: true, cycle, cav };
       setLines([l]);
       setE({ ...e, pns: [{ pn, good: '', scrap: {} }] });
     }} />;
