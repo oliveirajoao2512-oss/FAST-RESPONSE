@@ -95,7 +95,17 @@ describe('rodada da hora', () => {
     expect(r.pending).toBe(4);
   });
 
+  it('PN do app antigo fora da carga máquina não troca o PN do plano', async () => {
+    setSetupFetcher(async () => [
+      toRow({ id: 'x0', maquina: '20', pn: '99999999999', usuario: 'Setupista', status: 'Finalizado', inicio_timestamp: wed.minus({ hours: 3 }).toMillis(), fim_timestamp: wed.minus({ hours: 2 }).toMillis() })!,
+    ]);
+    const r = (await lider.get(`/api/producao/rodada?end=${encodeURIComponent(wed.plus({ hours: 1 }).toISO()!)}`)).body;
+    expect(r.rows.find((x: any) => x.machine === '20')).toMatchObject({ source: 'plano' });
+    setSetupFetcher(async () => []);
+  });
+
   it('o setup do Controle de Setup troca o PN da máquina', async () => {
+    await q(`INSERT INTO production_standards (machine, pn, cycle_seconds, cavities, source) VALUES ('20', '10007779999', 60, 1, 'manual') ON CONFLICT DO NOTHING`);
     setSetupFetcher(async () => [
       toRow({ id: 'x1', maquina: '20', pn: '10007779999', usuario: 'Setupista', status: 'Finalizado', inicio_timestamp: wed.minus({ hours: 3 }).toMillis(), fim_timestamp: wed.minus({ hours: 2 }).toMillis() })!,
       toRow({ id: 'x2', maquina: '12', pn: '10007770001', status: 'Em andamento', inicio_timestamp: wed.plus({ minutes: 30 }).toMillis() })!,

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Download, History, Hourglass, MessageSquare, Play, Timer, Wrench, X } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { nearestPns } from '@shared/production';
 import { AFTER_SETUP_STOPS, SETUP_CHECKLIST, SETUP_STATE_LABEL, TOOL_DELAY_REASONS, type SetupState } from '@shared/pcp';
 import { Button, Card as UiCard, cx, Empty, ErrorBox, Input, Kpi, Modal, Segmented, Select, Spinner, Textarea } from '../components/ui';
 import { errorMessage, get, post, qs, withSlot } from '../lib/api';
@@ -155,18 +156,7 @@ function StartPanel({ machines, programmed, busyMachines, onDone }: { machines: 
   // the machine's carga máquina: the PN must be one of them (the server refuses others)
   const carga = useQuery<{ pns: string[] }>({ queryKey: ['setup', 'carga', machine], queryFn: () => get(`/api/setup/carga${qs({ machine })}`), enabled: !!machine, staleTime: 300_000 });
   // the closest PNs of the machine's carga máquina (João, 04/12/2026: typed 10001031804 → suggest 10001031807)
-  const near = useMemo(() => {
-    const list = [...new Set([...fromPcp.flatMap((s) => s.pn.split('/').map((x) => x.trim())), ...(carga.data?.pns ?? [])])];
-    if (pn.length < 4) return [];
-    const dist = (x: string, y: string) => {
-      const d = Array.from({ length: x.length + 1 }, (_, i) => [i, ...Array(y.length).fill(0)]);
-      for (let j = 1; j <= y.length; j++) d[0][j] = j;
-      for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
-      return d[x.length][y.length];
-    };
-    const P = pn.toUpperCase();
-    return list.map((x) => ({ x, d: dist(P, x.toUpperCase()) })).filter((r) => r.d <= Math.max(3, Math.ceil(P.length / 4))).sort((a, b) => a.d - b.d).slice(0, 4).map((r) => r.x);
-  }, [pn, carga.data, fromPcp]);
+  const near = useMemo(() => nearestPns(pn, [...new Set([...fromPcp.flatMap((s) => s.pn.split('/').map((x) => x.trim())), ...(carga.data?.pns ?? [])])]), [pn, carga.data, fromPcp]);
   const pnOk = !machine || !carga.data || pn.length < 2 || fromPcp.some((s) => s.pn === pn) || carga.data.pns.some((x) => x.toUpperCase() === pn.toUpperCase() || x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1') === pn.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1'));
   const start = async () => {
     setBusy(true); setError(null);

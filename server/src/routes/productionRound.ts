@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import { activeLines } from '../../../shared/pcp.js';
-import { canEditStandards, canReportProduction, machineKey, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
+import { canEditStandards, canReportProduction, cargaMatch, machineKey, surePn, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
 import { OFF_SHIFT, shiftOf, type Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -121,10 +121,15 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     if (pn && !planned.some((r) => r.pn === pn || base(r.pn) === base(pn))) {
       // a PN typed wrong in the setup app (João, 04/12/2026: máquina 4 got 10001031804 for the planned 10001031807) has no
       // carga máquina on this machine: the PCP's setup of the day for that machine says what really went in
-      const std = await findStandard(code, pn);
-      const fix = std?.sameMachine ? null : await pcpSetupPns(code, shift.date);
+      // carga máquina first; else the PCP's setup of the day; else the one carga PN it surely means (a typo); else the plan
+      const carga = (await q<{ pn: string }>(`SELECT pn FROM production_standards WHERE upper(replace(machine, ' ', '')) = $1`, [machineKey(code)])).map((r) => r.pn);
+      const inCarga = cargaMatch(pn, carga);
+      const sure = inCarga ? null : surePn(pn, carga);
+      const fix = inCarga ? null : (await pcpSetupPns(code, shift.date)) ?? (sure ? [sure] : null);
       const keep = fix?.length ? fix : null;
-      if (keep) {
+      if (!inCarga && !keep && planned.length) {
+        for (const r of planned) r.setup = info;
+      } else if (keep) {
         const rows: RoundRow[] = [];
         for (const x of keep) {
           const pl = all.find((it) => planMachineKey(it.machine) === planMachineKey(code) && it.pn === x);

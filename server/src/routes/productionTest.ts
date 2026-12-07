@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
-import { canEditStandards, DEFECTS_MONTAGEM, DEFECTS_SOPRO, LAUNCH_STOP_CODES, machineKey, NO_PROGRAM_REASON, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON } from '../../../shared/production.js';
+import { canEditStandards, cargaMatch, nearestPns, surePn, DEFECTS_MONTAGEM, DEFECTS_SOPRO, LAUNCH_STOP_CODES, machineKey, NO_PROGRAM_REASON, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -116,7 +116,14 @@ export async function productionTestRoutes(app: FastifyInstance) {
         ORDER BY upper(replace(machine, ' ', '')), period_start DESC`, [from.toJSDate(), to.toJSDate()]);
 
     return {
-      entries, told: told.map((t) => ({ key: machineKey(t.machine), pn: t.pn, cycle: t.cycle, cavities: t.cavities ?? 1 })),
+      // a PN told wrong earlier (not in the carga) turns into the one it surely meant, or is dropped so the leader picks again
+      entries, told: told.map((t) => {
+        const carga = standards.filter((x) => machineKey(x.machine) === machineKey(t.machine)).map((x) => x.pn);
+        const pn = carga.length && !cargaMatch(t.pn, carga) ? surePn(t.pn, carga) : t.pn;
+        if (!pn) return null;
+        const std = pn !== t.pn ? standards.find((x) => machineKey(x.machine) === machineKey(t.machine) && x.pn === pn) : null;
+        return { key: machineKey(t.machine), pn, cycle: std ? std.cycleSeconds : t.cycle, cavities: std ? std.cavities : t.cavities ?? 1 };
+      }).filter((t) => t != null),
       date, shift: { index, name: sh?.name ?? `${index}º turno` },
       start: from.toISO(), end: to.toISO(), now: now.toISO(), current: cur ? { date: cur.date, index: cur.index } : null,
       plan: plan ? { date: plan.plan_date, uploadedAt: plan.uploaded_at, by: plan.who, sameDay: plan.plan_date === date } : null,
@@ -184,6 +191,20 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
     const manager = canEditStandards(u, slug);
     if (existing.some((e) => e.leader_id !== u.id) && !manager && u.role !== 'lider') throw badRequest('Só o líder ou o gestor corrigem esta hora.');
 
+    // a machine's PN must be in its carga máquina or in its plan (João, 07/12/2026: no more divergent PNs)
+    if (m && !b.noProgram) {
+      const carga = (await q<{ pn: string }>(`SELECT pn FROM production_standards WHERE upper(replace(machine, ' ', '')) = $1`, [machineKey(machine)])).map((r) => r.pn);
+      const plan = (await q<{ pn: string; machine: string }>(
+        `SELECT i.pn, i.machine FROM production_plan_items i JOIN production_plans p ON p.id = i.plan_id
+          WHERE p.plan_date BETWEEN $1::date - 3 AND $1::date + 1`, [start.toISODate()]))
+        .filter((r) => planMachineKey(r.machine) === planMachineKey(machine)).map((r) => r.pn);
+      for (const it of b.items) {
+        if (!cargaMatch(it.pn, [...carga, ...plan])) {
+          const near = nearestPns(it.pn, carga, 3);
+          throw badRequest(`O PN ${it.pn} não está na carga máquina da ${machine}.${near.length ? ` Você quis dizer ${near.join(' ou ')}?` : ''} Se o PN estiver certo, o PCP libera em PCP e Setup → Carga máquina.`, { pn: 'fora da carga máquina' });
+        }
+      }
+    }
     const items = b.noProgram
       ? [{ pn: b.items[0]?.pn ?? existing[0]?.pn ?? 'SEM PROGRAMAÇÃO', good: 0, scrap: {}, cycleSeconds: null, cavities: null }]
       : b.items;

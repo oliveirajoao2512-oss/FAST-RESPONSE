@@ -6,7 +6,7 @@ import { Button, cx, Empty, ErrorBox, Input, Modal, Segmented, Spinner } from '.
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useStaff } from './ProductionStaff';
 import { tz } from '../lib/format';
-import { placeComplement } from '@shared/production';
+import { cargaMatch, nearestPns, placeComplement } from '@shared/production';
 
 /**
  * Novo apontamento (João, 03/12/2026; official the same afternoon). Reads the real plan, setups and OS/OA of the shift;
@@ -629,18 +629,21 @@ function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; show
 function AskPn({ d, code, hourLabel: hl, onClose, onPick }: { d: ShiftData; code: string; hourLabel: string; onClose: () => void; onPick: (pn: string, cycle: number, cav: number) => void }) {
   const known = d.standards.filter((s) => mk(s.machine) === mk(code));
   const [pn, setPn] = useState('');
-  const std = d.standards.find((s) => s.pn.toUpperCase() === pn.trim().toUpperCase() && mk(s.machine) === mk(code)) ?? d.standards.find((s) => s.pn.toUpperCase() === pn.trim().toUpperCase());
+  // only the machine's carga máquina (João, 07/12/2026): a PN typed wrong shows the closest ones to tap
+  const hit = cargaMatch(pn, known.map((s) => s.pn));
+  const std = hit ? known.find((s) => s.pn === hit) : known.length ? undefined : d.standards.find((s) => s.pn.toUpperCase() === pn.trim().toUpperCase());
+  const near = !hit && known.length ? nearestPns(pn, known.map((s) => s.pn)) : [];
   const [cycle, setCycle] = useState('');
   const [cav, setCav] = useState('1');
-  const ok = pn.trim() && (std || Number(cycle) > 0);
+  const ok = pn.trim() && (std || (!known.length && Number(cycle) > 0));
   return (
     <Modal open onClose={onClose} title={`Máquina ${code} · ${hl}`}
-      footer={<Button kind="primary" disabled={!ok} onClick={() => std ? onPick(pn.trim().toUpperCase(), std.cycleSeconds, std.cavities || 1) : onPick(pn.trim().toUpperCase(), Number(cycle), Number(cav) || 1)}>Continuar</Button>}>
+      footer={<Button kind="primary" disabled={!ok} onClick={() => std ? onPick(std.pn, std.cycleSeconds, std.cavities || 1) : onPick(pn.trim().toUpperCase(), Number(cycle), Number(cav) || 1)}>Continuar</Button>}>
       <div className="space-y-4">
         <p className="text-sm text-gray-600">Esta máquina está fora do plano neste turno. Qual PN está rodando? Ele fica valendo nas próximas horas até um setup mudar a máquina.</p>
         {known.length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {known.slice(0, 8).map((s) => (
+            {known.slice(0, 12).map((s) => (
               <button key={s.pn} onClick={() => setPn(s.pn)} className={cx('rounded-lg border px-2.5 py-1.5 text-sm', pn === s.pn ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300')}>
                 <span className="font-mono">{s.pn}</span><span className="ml-1 text-xs text-gray-500">{s.cycleSeconds} s · {s.cavities} cav</span>
               </button>
@@ -648,7 +651,15 @@ function AskPn({ d, code, hourLabel: hl, onClose, onPick }: { d: ShiftData; code
           </div>
         )}
         <label className="block text-sm font-medium text-gray-700">PN<Input value={pn} onChange={(e) => setPn(e.target.value)} placeholder="ex.: 10001055914" className="mt-1 font-mono" /></label>
-        {pn.trim() && (std ? <p className="text-sm text-emerald-700">Carga máquina: {std.cycleSeconds} s · {std.cavities} cavidade(s).</p> : (
+        {pn.trim() && (std ? <p className="text-sm text-emerald-700">Carga máquina: {std.cycleSeconds} s · {std.cavities} cavidade(s).</p> : known.length ? (
+          <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p className="font-semibold">Este PN não está na carga máquina da {code}.{near.length ? ' Você quis dizer:' : ' Escolha um PN da lista acima.'}</p>
+            {near.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{near.map((x) => (
+              <button key={x} type="button" onClick={() => setPn(x)} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 font-mono text-sm font-bold text-emerald-800 ring-1 ring-emerald-300 hover:bg-emerald-100">{x}</button>
+            ))}</div>}
+            <p className="mt-1 text-xs text-red-700">Se o PN estiver certo, peça ao PCP para incluir em Carga máquina.</p>
+          </div>
+        ) : (
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm font-medium text-gray-700">Ciclo (s)<Input type="number" min={1} value={cycle} onChange={(e) => setCycle(e.target.value)} className="mt-1" /></label>
             <label className="block text-sm font-medium text-gray-700">Cavidades<Input type="number" min={1} value={cav} onChange={(e) => setCav(e.target.value)} className="mt-1" /></label>

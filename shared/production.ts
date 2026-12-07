@@ -346,6 +346,40 @@ export function placeComplement(busy: { start: number; end: number }[], a: numbe
   }
   return out;
 }
+/** a PN without its revision letter (10001050001B → 10001050001), for numeric PNs */
+export const pnBase = (x: string) => x.trim().toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
+const editDistance = (x: string, y: string) => {
+  const d = Array.from({ length: x.length + 1 }, (_, i) => [i, ...Array(y.length).fill(0)]);
+  for (let j = 1; j <= y.length; j++) d[0][j] = j;
+  for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+  return d[x.length][y.length];
+};
+/** is this PN one of the machine's carga máquina (revision letter optional)? returns the carga's spelling */
+export function cargaMatch(pn: string, carga: string[]) {
+  const P = pn.trim().toUpperCase();
+  return carga.find((x) => x.toUpperCase() === P) ?? carga.find((x) => pnBase(x) === pnBase(P)) ?? null;
+}
+/**
+ * The carga máquina PNs closest to one typed wrong (João, 07/12/2026: 10001031804 for 10001031807; 10001039908 for
+ * 8102039908), best first: few typed digits apart, or the same last six digits.
+ */
+export function nearestPns(pn: string, carga: string[], max = 4) {
+  const P = pnBase(pn);
+  if (P.length < 4) return [];
+  return carga.map((x) => {
+    const X = pnBase(x);
+    const d = editDistance(P, X);
+    const tail = P.length >= 6 && X.slice(-6) === P.slice(-6);
+    return { x, score: tail ? Math.min(d, 1.5) : d };
+  }).filter((r) => r.score <= Math.max(3, Math.ceil(P.length / 4))).sort((a, b) => a.score - b.score).slice(0, max).map((r) => r.x);
+}
+/** the one carga PN a wrong PN surely means: a single candidate at most 2 digits away or with the same last six digits */
+export function surePn(pn: string, carga: string[]) {
+  if (cargaMatch(pn, carga)) return cargaMatch(pn, carga);
+  const P = pnBase(pn);
+  const close = carga.filter((x) => { const X = pnBase(x); return editDistance(P, X) <= 2 || (P.length >= 6 && X.slice(-6) === P.slice(-6)); });
+  return close.length === 1 ? close[0] : null;
+}
 export const COMPLEMENT_SUFFIX = '#lider';
 export const SLOW_CYCLE_CODE = 10;
 export const SLOW_CYCLE_REASON = '10 Máquina não atinge o ciclo';
