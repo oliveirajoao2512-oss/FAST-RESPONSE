@@ -110,7 +110,7 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
 
           <div className="grid gap-4 lg:grid-cols-5">
             <Panel title="Para onde foi o tempo planejado" sub={`${hm(d.totals.plannedMin)} planejados (sem refeição)`} className="lg:col-span-2">
-              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} other={d.otherStopByReason} off={d.offOeeByReason} rhythm={d.rhythmByReason} />
+              <TimeSplit planned={d.totals.plannedMin} good={d.totals.plannedMin - d.totals.lossMin} losses={d.losses} other={d.otherStopByReason} off={d.offOeeByReason} rhythm={d.rhythmByReason} scrap={d.scrapRows} />
             </Panel>
             <Panel title={d.bucket === 'hora' ? 'OEE hora a hora' : 'OEE dia a dia'} sub="Disponibilidade × Performance × Qualidade" className="lg:col-span-3">
               <Trend d={d} />
@@ -186,7 +186,9 @@ function Kpis({ d }: { d: Oee }) {
 }
 
 /** one bar of the whole planned time: good production, then each loss, with the list under it */
-export function TimeSplit({ planned, good, losses, other, off, rhythm }: { planned: number; good: number; losses: Loss[]; other?: Reason[]; off?: Reason[]; rhythm?: Reason[] }) {
+export function TimeSplit({ planned, good, losses, other, off, rhythm, scrap }: { planned: number; good: number; losses: Loss[]; other?: Reason[]; off?: Reason[]; rhythm?: Reason[]; scrap?: ScrapRow[] }) {
+  // pieces per defect under "Refugo" (João, 07/12/2026: "contaminação 15 peças")
+  const scrapBy = [...(scrap ?? []).reduce((m, r) => m.set(r.reason, (m.get(r.reason) ?? 0) + r.pieces), new Map<string, number>())].sort((a, b) => b[1] - a[1]);
   const parts = [{ key: 'boa', label: 'Produção boa', min: Math.max(0, good), color: C_GOOD }, ...losses.map((l) => ({ ...l, color: LOSS_COLOR[l.key] }))];
   const offTotal = (off ?? []).reduce((a, x) => a + x.min, 0);
   return (
@@ -213,6 +215,17 @@ export function TimeSplit({ planned, good, losses, other, off, rhythm }: { plann
                     <span className="flex-1">{x.reason}</span>
                     <span className="tabular font-medium">{hm(x.min)}</span>
                     <span className="w-12 text-right tabular text-xs text-gray-500">{pct(x.min / planned)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {p.key === 'refugo' && scrapBy.length > 0 && (
+              <ul className="ml-5 mt-1 space-y-0.5 border-l-2 pl-3 text-[13px] text-gray-700" style={{ borderColor: p.color }}>
+                {scrapBy.map(([reason, n]) => (
+                  <li key={reason} className="flex items-center gap-2">
+                    <span className="flex-1">{reason}</span>
+                    <span className="tabular font-medium">{n.toLocaleString('pt-BR')} pç</span>
+                    <span className="w-12" />
                   </li>
                 ))}
               </ul>

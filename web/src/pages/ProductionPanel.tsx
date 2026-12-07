@@ -120,7 +120,7 @@ export function ProductionPanel() {
             <PriorityList rows={d.priority} closed={closed} onPick={setOpen} />
           </Panel>
           <Panel className="xl:col-span-2" title="Para onde foi o tempo planejado" sub={o.data ? `OEE ${pc(o.data.totals.oee, 1)} · meta ${pc(OEE_TARGET)}${prio ? ' · todas as peças' : ''}` : undefined}>
-            {o.data && o.data.totals.entries > 0 ? <TimeSplit planned={o.data.totals.plannedMin} good={o.data.totals.plannedMin - o.data.totals.lossMin} losses={o.data.losses} other={o.data.otherStopByReason} off={o.data.offOeeByReason} rhythm={o.data.rhythmByReason} />
+            {o.data && o.data.totals.entries > 0 ? <TimeSplit planned={o.data.totals.plannedMin} good={o.data.totals.plannedMin - o.data.totals.lossMin} losses={o.data.losses} other={o.data.otherStopByReason} off={o.data.offOeeByReason} rhythm={o.data.rhythmByReason} scrap={o.data.scrapRows} />
               : o.isLoading ? <Spinner /> : <Empty>Nenhum apontamento com ciclo padrão.</Empty>}
           </Panel>
         </div>
@@ -401,7 +401,7 @@ function MachineDrill({ machine, d, oee, closed, shift, pn, onClose }: { machine
             ) : <Empty>Sem plano nem apontamento.</Empty>}
           </Mini>
           <Mini title="Para onde foi o tempo">
-            {o ? <TimeSplit planned={o.plannedMin} good={o.plannedMin - o.lossMin} losses={o.losses} other={o.otherStopByReason} off={o.offOeeByReason} rhythm={o.rhythmByReason} /> : <Empty>Sem apontamento com ciclo padrão.</Empty>}
+            {o ? <TimeSplit planned={o.plannedMin} good={o.plannedMin - o.lossMin} losses={o.losses} other={o.otherStopByReason} off={o.offOeeByReason} rhythm={o.rhythmByReason} scrap={oee?.scrapRows?.filter((r) => r.machine === machine)} /> : <Empty>Sem apontamento com ciclo padrão.</Empty>}
           </Mini>
           <Mini title="Hora a hora (o que o líder lançou)">
             <HourLog machine={machine} from={d.from} to={d.to} shift={shift} pn={pn} missing={(oee?.missing ?? []).filter((x) => x.machine === machine)} />
