@@ -149,7 +149,8 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
   const rows = [...byMachine.values()].flat().sort((a, b) => (order.get(a.machine) ?? 0) - (order.get(b.machine) ?? 0));
   for (const r of rows) {
     const std = await findStandard(r.machine, r.pn);
-    if (std) { r.cycleSeconds = std.cycleSeconds; r.cavities = std.cavities; }
+    // another machine's carga (WIP/HONDA 10001076208M got machine 11's blow cycle, 07/12/2026) never beats the plan's own cycle
+    if (std && (std.sameMachine || !r.cycleSeconds)) { r.cycleSeconds = std.cycleSeconds; r.cavities = std.cavities; }
     r.perHour = r.cycleSeconds ? Math.floor((3600 / r.cycleSeconds) * (r.cavities || 1) * 10 + 1e-9) / 10 : null;
   }
   // what each machine + PN already made in this shift (the leader sees programado × feito)
