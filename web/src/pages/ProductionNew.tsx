@@ -609,7 +609,7 @@ function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; show
         <div className="text-sm text-gray-600">{showPn && <span className="mr-2 font-mono font-semibold text-gray-900">{x.pn}</span>}Meta da hora <b className="text-2xl tabular-nums text-gray-900">{x.meta}</b> pç{x.meal > 0 && <span className="ml-1 text-xs">(−{x.meal} min de refeição)</span>}</div>
         <div className={cx('flex items-center gap-1 text-sm font-semibold', x.state === 'ok' ? 'text-emerald-700' : x.state === 'justificado' ? 'text-amber-700' : x.state === 'falta' ? 'text-red-700' : 'text-gray-500')}>
           {x.state === 'ok' ? <><CheckCircle2 className="h-4 w-4" />Bateu a meta</> : x.state === 'justificado' ? <><CheckCircle2 className="h-4 w-4" />Justificado</>
-            : x.state === 'falta' ? <><AlertTriangle className="h-4 w-4" />Faltam {x.missing} pç sem motivo</> : x.state === 'sem_ciclo' ? 'PN sem ciclo na carga máquina' : <><Clock className="h-4 w-4" />Informe as peças boas</>}
+            : x.state === 'falta' ? <><AlertTriangle className="h-4 w-4" />Faltam {x.missing} pç sem motivo{x.rate > 0 && <span className="font-normal"> · ≈ {Math.ceil(x.missing / x.rate - 1e-9)} min de parada</span>}</> : x.state === 'sem_ciclo' ? 'PN sem ciclo na carga máquina' : <><Clock className="h-4 w-4" />Informe as peças boas</>}
         </div>
       </div>
       <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-gray-200">
@@ -620,7 +620,7 @@ function BalanceBar({ x, showPn }: { x: ReturnType<typeof balance>[number]; show
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />refugo <b>{x.scrap}</b></span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-400" />perdidas em paradas <b>{x.lost}</b> <span className="text-gray-400">({x.stopMin} min)</span></span>
         {x.slow > 0 && x.state !== 'vazio' && <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-yellow-300" />{x.pa ? 'itens PA (código 11, fora do OEE)' : 'ciclo lento (código 10)'} <b>{x.slow}</b></span>}
-        {x.missing > 0 && x.state !== 'vazio' && <span className="text-red-700">sem motivo <b>{x.missing}</b></span>}
+        {x.missing > 0 && x.state !== 'vazio' && <span className="text-red-700">sem motivo <b>{x.missing}</b>{x.rate > 0 && <> ({Math.ceil(x.missing / x.rate - 1e-9)} min)</>}</span>}
       </div>
     </div>
   );
