@@ -221,8 +221,9 @@ export async function productionLaunchRoutes(app: FastifyInstance) {
         const ex = existing.find((e) => e.pn.toUpperCase() === pn.toUpperCase());
         await checkPeriod(machine, pn, start.toJSDate(), end.toJSDate(), ex?.id ?? null);
         let std = m ? await findStandard(machine, pn) : null;
-        if (!std && it.cycleSeconds) std = { cycleSeconds: it.cycleSeconds, cavities: it.cavities ?? 1, sameMachine: true, machine };
-        if (!std) {
+        // another machine's carga never beats the cycle of this line's plan (the meta the leader saw)
+        if ((!std || !std.sameMachine) && it.cycleSeconds) std = { cycleSeconds: it.cycleSeconds, cavities: it.cavities ?? 1, sameMachine: true, machine };
+        if (!std || !std.sameMachine) {
           const rp = await roundPlan(end, zone, shifts);
           const pr = rp.rows.find((r) => machineKey(r.machine) === machineKey(machine) && r.pn === pn && r.cycleSeconds);
           if (pr) std = { cycleSeconds: pr.cycleSeconds!, cavities: pr.cavities ?? 1, sameMachine: true, machine };

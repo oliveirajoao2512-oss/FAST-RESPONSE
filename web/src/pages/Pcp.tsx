@@ -159,8 +159,8 @@ export function PcpPage() {
     try {
       const items = rows.map(({ key, ...it }) => it); // eslint-disable-line @typescript-eslint/no-unused-vars
       if (publish) {
-        const res = await post<{ inPlan: number; setups: { created: number; cancelled: number; total: number } }>(`/api/pcp/programa/publicar${qs({ date })}`, { items });
-        setMsg({ ok: true, text: `Publicado. ${res.inPlan} linhas de máquina viraram o plano do dia${res.setups.total ? `; ${res.setups.total} setup(s) no quadro de Setup (${res.setups.created} novo(s)${res.setups.cancelled ? `, ${res.setups.cancelled} cancelado(s)` : ''})` : ''}.` });
+        const res = await post<{ inPlan: number; newAssemblies?: string[]; setups: { created: number; cancelled: number; total: number } }>(`/api/pcp/programa/publicar${qs({ date })}`, { items });
+        setMsg({ ok: true, text: `Publicado. ${res.inPlan} linhas de máquina viraram o plano do dia${res.setups.total ? `; ${res.setups.total} setup(s) no quadro de Setup (${res.setups.created} novo(s)${res.setups.cancelled ? `, ${res.setups.cancelled} cancelado(s)` : ''})` : ''}.${res.newAssemblies?.length ? ` Atenção: criei montagem nova para ${res.newAssemblies.join(', ')} porque não achei no cadastro. Se ela já existe com outro nome, ajuste em Cadastros (senão as OS/OA abertas na montagem antiga não descontam no lançamento).` : ''}` });
       } else {
         await put(`/api/pcp/programa${qs({ date })}`, { items });
         setMsg({ ok: true, text: 'Rascunho salvo. Ainda não vale para a produção: publique quando estiver pronto.' });
@@ -397,7 +397,7 @@ function ProgramTable({ date, starts, rows, machines, machineOrder, pnsOf, needO
                     <Input value={r.cycleSeconds ?? ''} inputMode="decimal" onChange={(e) => onChange(r.key, { cycleSeconds: num(e.target.value) || null })} className={cx('h-9 !px-1.5 !py-1 text-[13px] !w-16 text-right tabular', !r.cycleSeconds && r.shifts.length > 0 && 'ring-2 ring-amber-300')} aria-label="Ciclo (s)" placeholder="s" />
                     <Input value={r.cavities} inputMode="numeric" onChange={(e) => onChange(r.key, { cavities: Math.max(1, Math.round(num(e.target.value)) || 1) })} className="h-9 !px-1.5 !py-1 text-[13px] !w-12 text-right tabular" aria-label="Cavidades" />
                   </div>
-                  <div className="mt-0.5 text-[10px] text-gray-500">{ph ? `${n1(ph)} pç/h` : 'sem ciclo padrão'}</div>
+                  <div className="mt-0.5 text-[10px] text-gray-500">{ph ? `${Math.floor(ph + 1e-9)} pç/h` : 'sem ciclo padrão'}</div>
                 </td>
                 <td className="px-2 py-1.5">
                   <div className="flex justify-center gap-1">

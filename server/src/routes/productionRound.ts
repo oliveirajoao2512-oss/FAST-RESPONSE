@@ -247,7 +247,7 @@ export async function productionRoundRoutes(app: FastifyInstance) {
     const running = machines.length ? await q<any>(
       `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, left(w.description, 80) AS description
          FROM work_orders w
-        WHERE NOT w.machine_stopped AND w.location_type = 'maquina' AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
+        WHERE NOT w.machine_stopped AND w.location_type IN ('maquina', 'montagem') AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
           AND w.status NOT IN ('cancelada', 'recusada') AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`,
       [machines.map(machineKey), r.start.toJSDate(), r.end.toJSDate()]) : [];
     // a meal told in an earlier hour (or another PN) of the machine that reaches into this hour comes filled in

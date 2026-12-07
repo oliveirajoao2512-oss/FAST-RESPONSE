@@ -53,7 +53,7 @@ const min = (m: number | null | undefined) => {
   return r < 60 ? `${r} min` : `${Math.floor(r / 60)} h ${String(r % 60).padStart(2, '0')}`;
 };
 const cycleText = (s: { cycleSeconds: number; cavities: number }) =>
-  `${String(s.cycleSeconds).replace('.', ',')} s${s.cavities > 1 ? ` · ${s.cavities} cavidades` : ''} · ${Math.round((3600 / s.cycleSeconds) * s.cavities)} pç/h`;
+  `${String(s.cycleSeconds).replace('.', ',')} s${s.cavities > 1 ? ` · ${s.cavities} cavidades` : ''} · ${Math.floor((3600 / s.cycleSeconds) * s.cavities + 1e-9)} pç/h`;
 
 const TONE: Record<'gray' | 'green' | 'blue' | 'red', string> = {
   gray: 'bg-gray-100 text-gray-700 ring-gray-300',
@@ -684,7 +684,7 @@ function PcpImportModal({ onClose }: { onClose: () => void }) {
               </div>
             )}
             {p.mismatches.length > 0 && (
-              <p className="text-xs text-amber-800">Na planilha, "peças por hora" não bate com ciclo × cavidades em: {p.mismatches.map((m) => `${m.machine} PN ${m.pn} (${m.cycleSeconds} s × ${m.cavities} = ${Math.round((3600 / m.cycleSeconds) * m.cavities)}/h, planilha ${m.perHour}/h)`).join('; ')}. Usei ciclo × cavidades.</p>
+              <p className="text-xs text-amber-800">Na planilha, "peças por hora" não bate com ciclo × cavidades em: {p.mismatches.map((m) => `${m.machine} PN ${m.pn} (${m.cycleSeconds} s × ${m.cavities} = ${Math.floor((3600 / m.cycleSeconds) * m.cavities + 1e-9)}/h, planilha ${m.perHour}/h)`).join('; ')}. Usei ciclo × cavidades.</p>
             )}
             {p.outside.length > 0 && (
               <p className="text-xs text-gray-500">Fora das máquinas cadastradas (não entram): {p.outside.map((o) => `${o.machine} (${o.n})`).join(', ')}.</p>
@@ -997,7 +997,7 @@ function MachineGrid({ rows, onPick, uncovered }: { rows: RoundRow[]; onPick: (m
                 })}
               </div>
               <div className="mt-auto pt-2 text-sm text-gray-600">
-                {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.round(meta)}` : ''} pç na hora</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.round(meta)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
+                {ls.some((r) => r.entry) ? <><b className="text-gray-900 tabular">{Math.round(made)}</b>{meta ? ` de ${Math.floor(meta + 1e-9)}` : ''} pç na hora</> : meta ? <>meta <b className="text-gray-900 tabular">{Math.floor(meta + 1e-9)}</b> pç/h</> : <span className="text-amber-700">sem ciclo</span>}
                 {ls.some((r) => r.setup && r.setup.status !== 'Finalizado') && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-semibold text-violet-800">em setup</span>}
                 {uncovered?.has(m) && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] font-semibold text-red-800" title="Pela prioridade do PCP e os operadores informados, esta máquina fica sem operador">sem operador</span>}
               </div>

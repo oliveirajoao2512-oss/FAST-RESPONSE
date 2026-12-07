@@ -129,7 +129,7 @@ export function StaffDeliveryCard({ date }: { date?: string }) {
                       <td className="tabular pr-2 text-right">{nf(x.planned)}</td>
                       <td className="tabular pr-2 text-right font-semibold">{nf(x.produced)}</td>
                       <td className="tabular pr-2 text-right">{x.remaining > 0 ? nf(x.remaining) : '—'}</td>
-                      <td className="tabular pr-2 text-right">{x.perHour != null ? `${nf(x.perHour)} pç/h` : '—'}</td>
+                      <td className="tabular pr-2 text-right">{x.perHour != null ? `${nf(Math.floor(x.perHour + 1e-9))} pç/h` : '—'}</td>
                       <td className="pr-2 whitespace-nowrap">{x.forecastAt ? <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{DateTime.fromISO(x.forecastAt, { zone: tz() }).toFormat('dd/MM HH:mm')}</span> : '—'}<div className="text-xs text-gray-500">plano até {DateTime.fromISO(x.planEnd, { zone: tz() }).toFormat('dd/MM HH:mm')}</div></td>
                       <td><span className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold', STATUS[x.status].cls)}>
                         {x.status === 'fechou' ? <CheckCircle2 className="h-3.5 w-3.5" /> : x.status === 'atrasado' ? <AlertTriangle className="h-3.5 w-3.5" /> : null}{STATUS[x.status].label}</span></td>
