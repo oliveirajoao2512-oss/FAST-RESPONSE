@@ -6,7 +6,7 @@ import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContai
 import { LOSS_LABEL, OEE_TARGET, type LossKey } from '@shared/production';
 import { get, qs } from '../lib/api';
 import { tz } from '../lib/format';
-import { cx, Empty, ErrorBox, Input, Select, Spinner } from '../components/ui';
+import { cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
 
 /**
  * OEE da produção (João, 27/11/2026): Disponibilidade (paradas registradas: manutenção, ajuste, setup), Performance
@@ -15,6 +15,7 @@ import { cx, Empty, ErrorBox, Input, Select, Spinner } from '../components/ui';
  */
 
 export interface Ind { key: string; oee: number | null; availability: number | null; performance: number | null; quality: number | null; plannedMin: number; good: number; scrap: number; entries: number; lossMin: number }
+export interface ScrapRow { reason: string; machine: string; pn: string; start: string; shift: string | null; pieces: number }
 export interface Loss { key: LossKey; label: string; min: number }
 export interface Reason { reason: string; min: number }
 export interface Oee {
@@ -27,6 +28,7 @@ export interface Oee {
   byShift: (Ind & { losses: Loss[] })[];
   byPn: Ind[];
   scrapByReason: { reason: string; pieces: number }[];
+  scrapRows?: ScrapRow[];
   rhythmByReason: { reason: string; min: number }[];
   otherStopByReason: Reason[];
   offOeeByReason?: Reason[];
@@ -67,6 +69,7 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
   const [custom, setCustom] = useState(() => { const t = DateTime.now().setZone(tz()).toISODate()!; return { from: t, to: t }; });
   const [shift, setShift] = useState('');
   const [machine, setMachine] = useState('');
+  const [scrapOpen, setScrapOpen] = useState<string | null>(null);
   const range = rangeOf(period, custom);
   const r = useQuery<Oee>({
     queryKey: ['producao', 'oee', range, shift, machine],
@@ -121,7 +124,9 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="Por turno"><Stacks rows={d.byShift} onPick={shift ? undefined : setShift} label={(k) => k} /></Panel>
             <Panel title="Refugo por defeito" sub={`${n0(d.totals.scrap)} peças refugadas no período`}>
-              <Bars color={LOSS_COLOR.refugo} rows={d.scrapByReason.map((x) => ({ key: x.reason, v: x.pieces, text: `${n0(x.pieces)} pç` }))} empty="Nenhum refugo informado." />
+              <Bars color={LOSS_COLOR.refugo} rows={d.scrapByReason.map((x) => ({ key: x.reason, v: x.pieces, text: `${n0(x.pieces)} pç` }))} empty="Nenhum refugo informado." onPick={d.scrapRows ? setScrapOpen : undefined} />
+              {!!d.scrapRows?.length && <button type="button" onClick={() => setScrapOpen('*')} className="mt-2 px-1.5 text-xs font-medium text-gray-600 underline hover:text-gray-900">Ver onde foi cada refugo (hora, máquina, PN)</button>}
+              <ScrapDetail rows={d.scrapRows} reason={scrapOpen} onClose={() => setScrapOpen(null)} />
             </Panel>
             <Panel title="Paradas informadas pelo líder" sub="Áreas de apoio e ajustes sem OA, por código">
               <Bars color={LOSS_COLOR.outro} rows={d.otherStopByReason.map((x) => ({ key: x.reason, v: x.min, text: hm(x.min) }))} empty="Nenhuma parada informada." />
@@ -296,13 +301,47 @@ export function Stacks({ rows, onPick, label }: { rows: (Ind & { losses: Loss[] 
   );
 }
 
-function Bars({ rows, color, empty }: { rows: { key: string; v: number; text: string; note?: string }[]; color: string; empty: string }) {
+/** where each scrap was: hour, machine, PN (João, 07/12/2026) — one defect, or all of them */
+export function ScrapDetail({ rows, reason, onClose }: { rows?: ScrapRow[]; reason: string | null; onClose: () => void }) {
+  const list = (rows ?? []).filter((r) => reason === '*' || r.reason === reason);
+  const total = list.reduce((a, r) => a + r.pieces, 0);
+  return (
+    <Modal open={reason != null} onClose={onClose} wide title={<>{reason === '*' ? 'Todo o refugo' : `Refugo: ${reason}`} <span className="text-sm font-normal text-gray-500">· {total.toLocaleString('pt-BR')} pç</span></>}>
+      {list.length ? (
+        <div className="max-h-[60vh] overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-white text-left text-xs uppercase tracking-wide text-gray-500">
+              <tr><th className="py-1.5 pr-3">Dia e hora</th><th className="pr-3">Turno</th><th className="pr-3">Máquina</th><th className="pr-3">PN</th>{reason === '*' && <th className="pr-3">Defeito</th>}<th className="text-right">Peças</th></tr>
+            </thead>
+            <tbody>
+              {list.map((r, i) => {
+                const t = DateTime.fromISO(r.start, { zone: tz() });
+                return (
+                  <tr key={i} className="border-t border-gray-100">
+                    <td className="whitespace-nowrap py-1.5 pr-3 tabular">{t.toFormat('dd/MM HH:mm')}–{t.plus({ hours: 1 }).toFormat('HH:mm')}</td>
+                    <td className="whitespace-nowrap pr-3 text-gray-600">{r.shift ?? '—'}</td>
+                    <td className="whitespace-nowrap pr-3">{r.machine}</td>
+                    <td className="whitespace-nowrap pr-3 font-mono">{r.pn}</td>
+                    {reason === '*' && <td className="pr-3 text-gray-700">{r.reason}</td>}
+                    <td className="text-right font-semibold tabular">{r.pieces.toLocaleString('pt-BR')}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="text-sm text-gray-500">Nenhum refugo nesse filtro.</p>}
+    </Modal>
+  );
+}
+
+function Bars({ rows, color, empty, onPick }: { rows: { key: string; v: number; text: string; note?: string }[]; color: string; empty: string; onPick?: (k: string) => void }) {
   if (!rows.length) return <p className="text-sm text-gray-500">{empty}</p>;
   const max = Math.max(...rows.map((r) => r.v), 0.0001);
   return (
     <ul className="space-y-1">
       {rows.slice(0, 8).map((r) => (
-        <li key={r.key} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 px-1.5 py-1 text-sm">
+        <li key={r.key} onClick={onPick ? () => onPick(r.key) : undefined} className={cx('grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 rounded-md px-1.5 py-1 text-sm', onPick && 'cursor-pointer hover:bg-gray-50')}>
           <span className="truncate text-gray-700" title={r.key}>{r.key}</span>
           <span className="relative h-5 rounded bg-gray-50"><span className="absolute inset-y-0 left-0 rounded" style={{ width: `${Math.max(2, (r.v / max) * 100)}%`, background: color }} /></span>
           <span className="whitespace-nowrap text-right font-semibold tabular text-gray-900">{r.text}{r.note && <span className="ml-1.5 text-xs font-normal text-gray-500">{r.note}</span>}</span>

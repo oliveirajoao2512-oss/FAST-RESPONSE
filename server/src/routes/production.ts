@@ -482,7 +482,20 @@ export async function productionRoutes(app: FastifyInstance) {
     const offBy = new Map<string, number>();
     const offByMachine = new Map<string, Map<string, number>>();
     let noStandard = 0;
+    // where each scrap was (João, 07/12/2026: click the chart → hour, machine, PN); co-products and PNs without cycle too
+    const scrapRows: { reason: string; machine: string; pn: string; start: string; shift: string | null; pieces: number }[] = [];
+    const addScrap = (reason: string, pieces: number, e: (typeof entries)[number]) => {
+      scrapBy.set(reason, (scrapBy.get(reason) ?? 0) + pieces);
+      scrapRows.push({ reason, machine: e.machine, pn: e.pn, start: new Date(e.start).toISOString(), shift: e.shift ?? null, pieces });
+    };
     for (const e of entries) {
+      if (e.gapKind === 'refugo' && e.scrapPieces) {
+        // "Refugo: A Bolha 5, C Rebarba 3" → one bar per defect
+        const parts = String(e.reason ?? '').replace(/^Refugo:\s*/, '').split(/,\s*(?=[A-Z]\s)/).map((x: string) => /^(.+?)\s+(\d+)$/.exec(x.trim())).filter((m): m is RegExpExecArray => !!m);
+        const sum = parts.reduce((a: number, m: RegExpExecArray) => a + Number(m[2]), 0);
+        if (parts.length && sum === e.scrapPieces) for (const m of parts) addScrap(m[1], Number(m[2]), e);
+        else addScrap(e.reason ?? 'Sem motivo', e.scrapPieces, e);
+      } else if (e.oee && !e.coOf && e.status === 'divergencia' && !e.reason && !e.gapKind && e.unjustifiedPieces) addScrap('Sem defeito informado', e.unjustifiedPieces, e);
       if (!e.oee) {
         // an hour without program has no cycle to measure, but the time is still shown as outside the OEE
         if (e.noProgram && !e.coOf) for (const [reason, min] of offOeeSplit(e)) {
@@ -515,8 +528,6 @@ export async function productionRoutes(app: FastifyInstance) {
         const mm = offByMachine.get(e.machine) ?? offByMachine.set(e.machine, new Map()).get(e.machine)!;
         mm.set(reason, (mm.get(reason) ?? 0) + min);
       }
-      if (e.status === 'divergencia' && !e.reason && !e.gapKind && e.unjustifiedPieces) scrapBy.set('Sem defeito informado', (scrapBy.get('Sem defeito informado') ?? 0) + e.unjustifiedPieces);
-      if (e.gapKind === 'refugo' && e.scrapPieces) scrapBy.set(e.reason ?? 'Sem motivo', (scrapBy.get(e.reason ?? 'Sem motivo') ?? 0) + e.scrapPieces);
       if (e.stopCodes?.[SLOW_CYCLE_CODE]) {
         // code 10: the hour's rhythm loss is the slow cycle
         const mm = rhythmByMachine.get(e.machine) ?? rhythmByMachine.set(e.machine, new Map()).get(e.machine)!;
@@ -568,6 +579,7 @@ export async function productionRoutes(app: FastifyInstance) {
       byShift: [...groups.shift].sort((a, b) => a[0].localeCompare(b[0])).map(([k, t]) => ({ ...pack(k, t), losses: losses(t) })),
       byPn: [...groups.pn].map(([k, t]) => pack(k, t)).sort((a, b) => b.lossMin - a.lossMin).slice(0, 15),
       scrapByReason: [...scrapBy].map(([reason, pieces]) => ({ reason, pieces })).sort((a, b) => b.pieces - a.pieces),
+      scrapRows: scrapRows.sort((a, b) => a.start.localeCompare(b.start)),
       otherStopByReason: byReason(otherBy),
       offOeeByReason: byReason(offBy),
       rhythmByReason: byReason(rhythmBy),

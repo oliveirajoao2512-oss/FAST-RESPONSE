@@ -8,7 +8,7 @@ import { Bars, Mini, Panel, PERIODS, Pick, rangeOf, type PeriodKey } from '../co
 import { cx, Empty, ErrorBox, Input, Spinner } from '../components/ui';
 import { get, qs } from '../lib/api';
 import { tz } from '../lib/format';
-import { LOSS_COLOR, Stacks, TimeSplit, Trend, type Oee } from './ProductionOee';
+import { LOSS_COLOR, ScrapDetail, Stacks, TimeSplit, Trend, type Oee } from './ProductionOee';
 
 /**
  * Indicadores → Produção (João, 30/11/2026): the same kind of screen as the OS and OA dashboards, for the plant:
@@ -56,6 +56,7 @@ export function ProductionPanel() {
   const d = r.data;
   const shiftName = d?.options.shifts.find((s) => s.key === shift)?.label;
   const oeeParams = { ...range, shift: shiftName, machine: machine || undefined, pn: pn || undefined };
+  const [scrapOpen, setScrapOpen] = useState<string | null>(null);
   const o = useQuery<Oee>({ queryKey: ['producao', 'oee', 'painel', oeeParams], queryFn: () => get(`/api/producao/oee${qs(oeeParams)}`), placeholderData: keepPreviousData });
   // the period is over: what was not made is late, not "still running"
   const closed = !!d && d.to < d.today;
@@ -139,7 +140,11 @@ export function ProductionPanel() {
           </Panel>
           <Panel title="Refugo e qualidade" sub={`${n0(d.kpis.scrap)} peças refugadas · qualidade ${pc(o.data?.totals.quality, 1)}`}>
             {o.data && o.data.scrapByReason.length ? (
-              <Bars rows={o.data.scrapByReason.map((x) => ({ key: x.reason, label: x.reason, v: x.pieces, text: `${n0(x.pieces)} pç`, color: LOSS_COLOR.refugo }))} />
+              <>
+                <Bars rows={o.data.scrapByReason.map((x) => ({ key: x.reason, label: x.reason, v: x.pieces, text: `${n0(x.pieces)} pç`, color: LOSS_COLOR.refugo }))} onPick={o.data.scrapRows ? (k) => setScrapOpen(k) : undefined} />
+                {!!o.data.scrapRows?.length && <button type="button" onClick={() => setScrapOpen('*')} className="mt-2 px-1.5 text-xs font-medium text-gray-600 underline hover:text-gray-900">Ver onde foi cada refugo (hora, máquina, PN)</button>}
+                <ScrapDetail rows={o.data.scrapRows} reason={scrapOpen} onClose={() => setScrapOpen(null)} />
+              </>
             ) : <Empty>Nenhum refugo no período.</Empty>}
           </Panel>
         </div>

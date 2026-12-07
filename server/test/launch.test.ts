@@ -44,6 +44,10 @@ describe('novo apontamento: lançamento por máquina e hora', () => {
     const e = r.body.entries.find((x: any) => x.pn === '10009990001');
     expect(e).toMatchObject({ plannedMin: 50, stopMin: 5, reason: expect.stringMatching(/^Refugo: A Contaminação 5, C Dimensões/) });
     expect(e.message).toBeNull();
+    // the scrap chart splits by defect and says where each one was
+    const o = await gestor.get(`/api/producao/oee?from=2026-11-25&to=2026-11-25&machine=12`);
+    expect(o.body.scrapByReason).toEqual(expect.arrayContaining([{ reason: 'A Contaminação', pieces: 7 }]));
+    expect(o.body.scrapRows).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'A Contaminação', machine: '12', pn: '10009990002', pieces: 2 })]));
   });
 
   it('try out e falta de energia saem do tempo planejado (fora do OEE)', async () => {
