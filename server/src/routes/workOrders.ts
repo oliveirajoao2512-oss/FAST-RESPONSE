@@ -1007,7 +1007,7 @@ function domainRoutes(app: FastifyInstance, d: WoDomain) {
     const u = requireUser(req);
     // the Excel also serves the analytical dashboard (Indicadores)
     const slug = u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug;
-    if (!orderAnalyticsDomains(u, slug).includes(d)) await guardDashboard(u);
+    if (!orderAnalyticsDomains(u, slug, ((await getConfig()).pcp.indicators ?? []).includes(u.id)).includes(d)) await guardDashboard(u);
     const { from, to, zone, match, shiftOfRow } = await readFilters(req);
     const rows = (await reportRows(from.toJSDate(), to.toJSDate())).filter((r) => match(r) && new Date(r.opened_at) >= from.toJSDate());
     const dt = (x: string | Date | null): OutCell => ({ v: x ? DateTime.fromJSDate(new Date(x)).setZone(zone).toFormat('dd/MM/yyyy HH:mm') : null });

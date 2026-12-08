@@ -41,7 +41,7 @@ export async function guard(u: SessionUser) {
 export async function viewGuard(u: SessionUser) {
   const slug = await areaSlugOf(u);
   const cfg = await getConfig();
-  if (!canViewProduction(u, slug, pcpGranted(u, cfg.pcp.users), cfg.pcp.launchers.includes(u.id))) throw forbidden('A Produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
+  if (!canViewProduction(u, slug, pcpGranted(u, cfg.pcp.users) || (cfg.pcp.indicators ?? []).includes(u.id), cfg.pcp.launchers.includes(u.id))) throw forbidden('A Produção é dos líderes e gestores de Produção, do plant manager e do administrador.');
   return slug;
 }
 

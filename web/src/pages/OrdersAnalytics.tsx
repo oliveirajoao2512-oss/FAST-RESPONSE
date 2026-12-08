@@ -14,8 +14,8 @@ type View = WoDomain | 'producao';
  *  and Produção (plan × real, OEE, scrap) for the administrator, plant manager and gestor of Produção. */
 export function OrdersAnalyticsPage() {
   const me = useMe();
-  const allowed = orderAnalyticsDomains(me, me.area?.slug);
-  const prod = canSeeProductionPanel(me, me.area?.slug, me.pcpGranted);
+  const allowed = orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted);
+  const prod = canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted);
   const views: [View, string][] = [...([['manutencao', 'Manutenção (OS)'], ['ajuste', 'Ajustes (OA)']] as [WoDomain, string][]).filter(([v]) => allowed.includes(v)), ...(prod ? [['producao', 'Produção'] as [View, string]] : [])];
   const [domain, setDomain] = useState<View>(views[0]?.[0] ?? 'manutencao');
   const single = views.length === 1;

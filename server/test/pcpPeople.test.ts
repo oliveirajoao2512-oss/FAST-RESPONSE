@@ -40,4 +40,18 @@ describe('Configurações → PCP: pessoas liberadas uma a uma (líder de Logís
     expect((await bruno.get('/api/auth/me')).body.user.prodLauncher).toBe(true);
     expect((await bruno.post('/api/producao/mao-de-obra', { date: '2026-11-25', shift: 1, operators: 3 })).status).not.toBe(403);
   });
+
+  it('liberado nos indicadores: vê OS, OA e produção, sem programar o PCP', async () => {
+    const u = await createUser('Gestor Processos Ind', 'gestor', 'processos');
+    const jose = await new Client(ctx.app).login(u.email);
+    expect((await jose.get('/api/os/analytics')).status).toBe(403);
+    expect((await jose.get('/api/producao/painel')).status).toBe(403);
+    const cfg = (await admin.get('/api/admin/settings')).body.config;
+    expect((await admin.put('/api/admin/settings', { config: { ...cfg, pcp: { ...cfg.pcp, indicators: [u.id] } } })).status).toBe(200);
+    expect((await jose.get('/api/auth/me')).body.user.indicatorsGranted).toBe(true);
+    for (const url of ['/api/os/analytics', '/api/oa/analytics', '/api/producao/painel', '/api/producao/oee']) {
+      expect([url, (await jose.get(url)).status]).toEqual([url, 200]);
+    }
+    expect((await jose.get('/api/pcp/programa')).status).toBe(403);
+  });
 });

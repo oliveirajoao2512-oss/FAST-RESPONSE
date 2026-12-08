@@ -404,8 +404,8 @@ function useNavGroups() {
   };
   const indicadores: NavGroup = {
     key: 'indicadores', label: 'Indicadores', icon: BarChart3, tabs: [
-      ...(orderAnalyticsDomains(me, me.area?.slug).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug, me.pcpGranted) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }]
-        : canSeeProductionPanel(me, me.area?.slug, me.pcpGranted) ? [{ to: '/indicadores-ordens', label: 'Produção' }] : []),
+      ...(orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }]
+        : canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted) ? [{ to: '/indicadores-ordens', label: 'Produção' }] : []),
       ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
       ...(canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) ? [{ to: '/indicadores-setup', label: 'Desempenho de setup' }] : []),
       ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),

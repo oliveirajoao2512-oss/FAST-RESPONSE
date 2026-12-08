@@ -271,6 +271,8 @@ export function SettingsPage() {
         <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.users ?? []} disabled={!editable} onChange={(v) => set('pcp.users', v)} /></div>
         <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.launchers ?? []} disabled={!editable} onChange={(v) => set('pcp.launchers', v)}
           title="Pessoas que também lançam produção" text="Usam o Lançar produção como os líderes de Produção (e veem Planejamento, Conferência e OEE)." /></div>
+        <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.indicators ?? []} disabled={!editable} onChange={(v) => set('pcp.indicators', v)}
+          title="Pessoas que veem os indicadores" text="Veem em Indicadores os painéis de manutenção (OS), ajustes (OA) e produção, só para consulta." /></div>
       </Section>
       <Section title="Fluxo e encerramento">
         <div className="space-y-2 sm:col-span-2">

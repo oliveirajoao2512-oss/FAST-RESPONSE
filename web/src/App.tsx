@@ -107,7 +107,7 @@ export function App() {
         {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         <Route path="apontamento-novo" element={<Navigate to="/producao" replace />} />
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
-        {(orderAnalyticsDomains(me, me.area?.slug).length > 0 || canSeeProductionPanel(me, me.area?.slug, me.pcpGranted)) && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
+        {(orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted).length > 0 || canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted)) && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
         {canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) && <Route path="indicadores-setup" element={<Suspense fallback={<Spinner />}><SetupDashboardPage /></Suspense>} />}

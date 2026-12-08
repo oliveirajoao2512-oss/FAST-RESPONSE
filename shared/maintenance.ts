@@ -268,8 +268,8 @@ export function eventText(e: { action: string; data: Record<string, any> }): str
 /** Which modules of the analytical dashboard (Indicadores → Manutenção e ajustes) a person sees — João, 26/11/2026:
  *  administrator, plant manager and the gestor of Produção see both; the gestor of Manutenção sees OS and the gestor
  *  of Processos sees OA. Líderes do not. */
-export const orderAnalyticsDomains = (a: { role: string }, areaSlug: string | null | undefined): WoDomain[] =>
-  a.role === 'admin' || a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')
+export const orderAnalyticsDomains = (a: { role: string }, areaSlug: string | null | undefined, granted = false): WoDomain[] =>
+  granted || a.role === 'admin' || a.role === 'plant_manager' || (a.role === 'gestor' && areaSlug === 'producao')
     ? [...WO_DOMAINS]
     : a.role === 'gestor' ? WO_DOMAINS.filter((d) => WO_DOMAIN[d].areaSlug === areaSlug) : [];
 

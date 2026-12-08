@@ -185,7 +185,7 @@ function domainAnalytics(app: FastifyInstance, d: WoDomain) {
   const D = WO_DOMAIN[d];
   const guard = async (u: SessionUser) => {
     const areaSlug = u.areaId == null ? null : (await one<{ slug: string }>('SELECT slug FROM areas WHERE id = $1', [u.areaId]))?.slug;
-    if (!orderAnalyticsDomains(u, areaSlug).includes(d)) throw forbidden(`O dashboard de ${D.title} é dos gestores de ${D.team}, de Produção, do plant manager e do administrador.`);
+    if (!orderAnalyticsDomains(u, areaSlug, ((await getConfig()).pcp.indicators ?? []).includes(u.id)).includes(d)) throw forbidden(`O dashboard de ${D.title} é dos gestores de ${D.team}, de Produção, do plant manager e do administrador.`);
   };
   const load = async (req: FastifyRequest, schema: typeof filtersSchema | typeof recordsSchema) => {
     const u = requireUser(req);

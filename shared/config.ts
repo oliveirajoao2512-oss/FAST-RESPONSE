@@ -31,6 +31,8 @@ export interface AppConfig {
     users: string[];
     /** people released one by one to launch production too (João, 04/12/2026: Leandro B, gestor de Processos) */
     launchers: string[];
+    /** people released one by one to see the Indicadores of maintenance, adjustments and production (João, 08/12/2026: Jose Domingues) */
+    indicators?: string[];
   };
   workflow: {
     requireValidation: boolean;
@@ -111,7 +113,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     criticalSafetyHours: 4,
     dueSoonHours: 4,
   },
-  pcp: { released: false, setupDashboard: false, users: [], launchers: [] },
+  pcp: { released: false, setupDashboard: false, users: [], launchers: [], indicators: [] },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,
