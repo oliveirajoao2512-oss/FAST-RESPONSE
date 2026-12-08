@@ -324,6 +324,21 @@ export function twinHead(key: string): string | null {
   const m = /^(\d+)([AB])$/.exec(key.trim().toUpperCase().replace(/\s+/g, ''));
   return m && DOUBLE_HEADS.includes(m[1]) ? `${m[1]}${m[2] === 'A' ? 'B' : 'A'}` : null;
 }
+/**
+ * Lines whose PNs are launched one by one (João, 08/12/2026: "os wip honda pode separar todos"): each planned PN becomes
+ * its own montagem "WIP/HONDA <PN>"; an OS/OA opened on the line itself ("WIP/HONDA") counts for all of them.
+ */
+export const SPLIT_LINES = ['WIP/HONDA'];
+const splitKey = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');
+export function splitLineOf(line: string): string | null {
+  return SPLIT_LINES.find((l) => splitKey(l) === splitKey(line)) ?? null;
+}
+/** the split line a montagem belongs to ("WIP/HONDA 10001076208M" → "WIP/HONDA"), as a machine key */
+export function parentLineKey(key: string): string | null {
+  const k = splitKey(key);
+  const l = SPLIT_LINES.map(splitKey).find((x) => k.startsWith(x) && k.length > x.length);
+  return l ?? null;
+}
 /** a leader's complement of an order's time inside one hour (the order closed earlier than the machine came back) */
 /**
  * Where the leader's complement of an order sits in the hour (João, 04/12/2026: OA closed at 08:56, the leader adds

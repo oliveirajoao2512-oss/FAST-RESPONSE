@@ -23,7 +23,8 @@ describe('regras do planejamento', () => {
     expect(assemblyOf('MONT', '10001051601B', list)).toEqual({ code: '0516', created: false });
     expect(assemblyOf('ROBO 01', '8101003039', list)).toEqual({ code: 'ROBO 1', created: false });
     expect(assemblyOf('MONT', '10001031507', list)).toEqual({ code: '10001031507', created: true });
-    expect(assemblyOf('WIP/HONDA', '10001064808', list)).toEqual({ code: 'WIP/HONDA', created: true });
+    expect(assemblyOf('WIP/HONDA', '10001064808', list)).toEqual({ code: 'WIP/HONDA 10001064808', created: true });
+    expect(assemblyOf('wip/honda', '10001064808', [...list, 'WIP/HONDA 10001064808'])).toEqual({ code: 'WIP/HONDA 10001064808', created: false });
   });
 
   it('quantidade do turno como na planilha: peças/hora × horas × 0,82', () => {
@@ -277,5 +278,14 @@ describe('planejamento diário e setup', () => {
     const { setupSnapshot } = await import('../src/services/setups.js');
     const snap = await setupSnapshot(Date.now() - 3600_000);
     expect(snap?.rows.some((x) => x.machine === '20' && x.status === 'Em andamento')).toBe(true);
+  });
+});
+
+describe('linhas separadas por PN', () => {
+  it('OS aberta na WIP/HONDA vale para cada PN dela', async () => {
+    const { parentLineKey } = await import('../../shared/production.js');
+    expect(parentLineKey('WIP/HONDA 10001076208M')).toBe('WIP/HONDA');
+    expect(parentLineKey('WIP/HONDA')).toBeNull();
+    expect(parentLineKey('ROBO 1')).toBeNull();
   });
 });

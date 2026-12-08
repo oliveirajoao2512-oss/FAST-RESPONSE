@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import {
-  addOee, COMPLEMENT_SUFFIX, placeComplement, twinHead, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, canViewProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
+  addOee, COMPLEMENT_SUFFIX, placeComplement, twinHead, parentLineKey, LAUNCH_STOP_CODES, SLOW_CYCLE_CODE, SLOW_CYCLE_REASON, canEditStandards, canReportProduction, canViewProduction, checkProduction, emptyOee, LOSS_LABEL, machineKey, oeeOf, oeeParts, PRODUCTION_MAX_HOURS,
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
@@ -107,7 +107,7 @@ export async function loadStops(machines: string[], from: Date, to: Date, opts: 
   if (!keys.length) return { byMachine, setup: null as null | { ok: boolean; error: string | null } };
   const now = Date.now();
   // double-head machines: the orders of the other head are read too
-  const withTwins = [...new Set([...keys, ...keys.map(twinHead).filter((k): k is string => !!k)])];
+  const withTwins = [...new Set([...keys, ...keys.map(twinHead).filter((k): k is string => !!k), ...keys.map(parentLineKey).filter((k): k is string => !!k)])];
   const orders = await q<any>(
     `SELECT w.code, w.domain, w.asset_ref, w.opened_at, w.finished_at, w.component, w.machine_stopped, left(w.description, 80) AS description
        FROM work_orders w
@@ -123,6 +123,8 @@ export async function loadStops(machines: string[], from: Date, to: Date, opts: 
     };
     const own = machineKey(o.asset_ref);
     byMachine.get(own)?.push(stop);
+    // an order on a split line (WIP/HONDA) stops each of its PN montagens
+    for (const k of keys) if (parentLineKey(k) === own) byMachine.get(k)?.push(stop);
     // the other head stops too, unless the OS is on a dispositivo / trim die of this head
     const twin = twinHead(own);
     const toolOnly = o.domain !== 'ajuste' && (o.component === 'dispositivo' || o.component === 'trim_die');

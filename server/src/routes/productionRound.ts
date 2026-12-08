@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { normalizePn } from '../../../shared/maintenance.js';
 import { activeLines } from '../../../shared/pcp.js';
-import { canEditStandards, canReportProduction, cargaMatch, machineKey, surePn, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
+import { canEditStandards, canReportProduction, cargaMatch, machineKey, parentLineKey, surePn, NO_PROGRAM_REASON, OTHER_STOP_REASONS, productionAccess } from '../../../shared/production.js';
 import { OFF_SHIFT, shiftOf, type Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -249,12 +249,12 @@ export async function productionRoundRoutes(app: FastifyInstance) {
          FROM work_orders w
         WHERE NOT w.machine_stopped AND w.location_type IN ('maquina', 'montagem') AND upper(replace(w.asset_ref, ' ', '')) = ANY($1)
           AND w.status NOT IN ('cancelada', 'recusada') AND w.opened_at < $3 AND COALESCE(w.finished_at, now()) > $2`,
-      [machines.map(machineKey), r.start.toJSDate(), r.end.toJSDate()]) : [];
+      [[...new Set([...machines.map(machineKey), ...machines.map(parentLineKey).filter((k): k is string => !!k)])], r.start.toJSDate(), r.end.toJSDate()]) : [];
     // a meal told in an earlier hour (or another PN) of the machine that reaches into this hour comes filled in
     const meals = machines.length ? await q<{ machine: string; break_start: Date; break_end: Date }>(
       `SELECT DISTINCT ON (upper(replace(machine, ' ', ''))) machine, break_start, break_end FROM production_entries
         WHERE break_start IS NOT NULL AND upper(replace(machine, ' ', '')) = ANY($1) AND break_start < $3 AND break_end > $2
-        ORDER BY upper(replace(machine, ' ', '')), created_at DESC`, [machines.map(machineKey), r.start.toJSDate(), r.end.toJSDate()]) : [];
+        ORDER BY upper(replace(machine, ' ', '')), created_at DESC`, [[...new Set([...machines.map(machineKey), ...machines.map(parentLineKey).filter((k): k is string => !!k)])], r.start.toJSDate(), r.end.toJSDate()]) : [];
     // co-produtos: the main PN of the machine brings its co-products (same shots), so the leader can save them together
     const co = await coproductMap();
     const coOf = (row: { machine: string; pn: string }) => r.rows.find((o) => machineKey(o.machine) === machineKey(row.machine) && co.get(row.pn.toUpperCase())?.has(o.pn.toUpperCase()))?.pn ?? null;
@@ -264,7 +264,7 @@ export async function productionRoundRoutes(app: FastifyInstance) {
       coProducts: r.rows.filter((o) => o !== row && machineKey(o.machine) === machineKey(row.machine) && co.get(o.pn.toUpperCase())?.has(row.pn.toUpperCase())).map((o) => o.pn),
       meal: (() => { const m = meals.find((x) => machineKey(x.machine) === machineKey(row.machine)); return m ? { start: m.break_start.toISOString(), end: m.break_end.toISOString() } : null; })(),
       stops: byMachine.get(machineKey(row.machine)) ?? [],
-      running: running.filter((o) => machineKey(o.asset_ref) === machineKey(row.machine)).map((o) => ({
+      running: running.filter((o) => machineKey(o.asset_ref) === machineKey(row.machine) || machineKey(o.asset_ref) === parentLineKey(row.machine)).map((o) => ({
         ref: o.code, source: o.domain === 'ajuste' ? 'ajuste' : 'manutencao', label: `${o.code} · ${o.description ?? ''}`.trim(),
         start: new Date(o.opened_at).getTime(), end: o.finished_at ? new Date(o.finished_at).getTime() : Date.now(),
       })),

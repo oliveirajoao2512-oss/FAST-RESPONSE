@@ -5,7 +5,7 @@ import { normalizePn } from '../../../shared/maintenance.js';
 import {
   canProgram, pcpGranted, DEFAULT_STARTS, defaultHours, mountedAfter, piecesPerHour, priorityFromNote, setupNeeds, shiftQty, START_TIME_RE, type DayStarts, type ProgramLine, type SetupNeed,
 } from '../../../shared/pcp.js';
-import { machineKey } from '../../../shared/production.js';
+import { machineKey, splitLineOf } from '../../../shared/production.js';
 import type { Shift } from '../../../shared/shifts.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -71,6 +71,12 @@ async function machineCodes() {
 const asmKey = (s: string) => planMachineKey(s).replace(/([A-Z])0+(?=\d)/g, '$1');
 export function assemblyOf(machine: string, pn: string, list: string[]): { code: string; created: boolean } {
   const mont = /^MONT/.test(machineKey(machine));
+  const split = splitLineOf(machine);
+  if (split) {
+    const code = `${split} ${pn.trim().toUpperCase()}`;
+    const hit = list.find((c) => machineKey(c) === machineKey(code));
+    return hit ? { code: hit, created: false } : { code, created: true };
+  }
   if (!mont) {
     const hit = list.find((c) => asmKey(c) === asmKey(machine));
     return hit ? { code: hit, created: false } : { code: machine.trim().replace(/\s+/g, ' ').toUpperCase(), created: true };
