@@ -141,7 +141,7 @@ conta da abertura ao fim de cada ordem aberta com máquina parada.
 
 ## Dashboard de manutenção e ajustes (Indicadores)
 
-Indicadores → "Manutenção e ajustes" (rota /indicadores-ordens), com escolha entre Manutenção (OS) e Ajustes (OA),
+Menu por setor (09/12/2026): Manutenção → Indicadores (/indicadores/manutencao), Engenharia de Processos → Indicadores de ajustes (/indicadores/ajustes) e Produção → Indicadores (/indicadores/producao); o endereço antigo /indicadores-ordens redireciona. Os painéis
 tudo numa página só. Acesso (26/11/2026, regra `orderAnalyticsDomains` em shared/maintenance.ts): administrador,
 plant manager e gestor de Produção veem OS e OA; gestor de Manutenção vê só OS; gestor de Processos vê só OA; líderes
 não veem. A API `GET /api/{os,oa}/analytics` e `/analytics/records` responde 403 fora disso, e o Excel `export.xlsx`

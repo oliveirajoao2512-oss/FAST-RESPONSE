@@ -94,6 +94,8 @@ export function App() {
     );
   }
   const board = can.viewStatusBoard(me);
+  const orderDash = orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted);
+  const prodDash = canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted);
   if (board && pathname === '/' && firstLanding(me.id)) return <Navigate to="/tela" replace />;
   return (
     <Routes>
@@ -111,7 +113,11 @@ export function App() {
         {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <Route path="producao" element={<Suspense fallback={<Spinner />}><ProductionPage /></Suspense>} />}
         <Route path="apontamento-novo" element={<Navigate to="/producao" replace />} />
         {plantPanelDomains(me, me.area?.slug).length > 0 && <Route path="painel-planta" element={<Suspense fallback={<Spinner />}><PlantPanelPage /></Suspense>} />}
-        {(orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted).length > 0 || canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted)) && <Route path="indicadores-ordens" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage /></Suspense>} />}
+        {/* each sector's menu has its own indicators; the old combined address goes to the first one the person may see */}
+        {orderDash.includes('manutencao') && <Route path="indicadores/manutencao" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage only="manutencao" /></Suspense>} />}
+        {orderDash.includes('ajuste') && <Route path="indicadores/ajustes" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage only="ajuste" /></Suspense>} />}
+        {prodDash && <Route path="indicadores/producao" element={<Suspense fallback={<Spinner />}><OrdersAnalyticsPage only="producao" /></Suspense>} />}
+        {(orderDash.length > 0 || prodDash) && <Route path="indicadores-ordens" element={<Navigate to={orderDash.includes('manutencao') ? '/indicadores/manutencao' : orderDash.includes('ajuste') ? '/indicadores/ajustes' : '/indicadores/producao'} replace />} />}
         {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="pcp" element={<Suspense fallback={<Spinner />}><PcpPage /></Suspense>} />}
         {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
         {canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) && <Route path="indicadores-setup" element={<Suspense fallback={<Spinner />}><SetupDashboardPage /></Suspense>} />}

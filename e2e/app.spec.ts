@@ -98,7 +98,7 @@ test('2-12. fluxo completo entre usuários simultâneos', async ({ browser }) =>
   // líder deixa a página da área aberta (para verificar sincronização sem recarregar)
   await lider.getByRole('link', { name: 'Pendências', exact: true }).click();
   await lider.getByRole('tab', { name: 'Por área' }).click();
-  await lider.getByRole('link', { name: /^Manutenção/ }).click();
+  await lider.getByLabel('Áreas').getByRole('link', { name: /^Manutenção/ }).click();
   await expect(lider.getByRole('heading', { name: 'Manutenção' })).toBeVisible();
 
   // --- cadastro rápido pelo operador
@@ -198,7 +198,7 @@ test('2-12. fluxo completo entre usuários simultâneos', async ({ browser }) =>
 
   // --- ranking reflete a conclusão validada
   await closeIssue(tecnico);
-  await tecnico.getByRole('link', { name: 'Indicadores' }).click();
+  await tecnico.getByRole('link', { name: 'Indicadores gerais' }).click();
   await expect(tecnico.getByText('Como a pontuação é calculada')).toBeVisible();
   await expect(tecnico.getByRole('cell', { name: /Tecnico Manutencao/ })).toBeVisible();
   await tecnico.screenshot({ path: `${SHOTS}/desktop-ranking.png`, fullPage: true });
@@ -250,7 +250,7 @@ test('2-12. fluxo completo entre usuários simultâneos', async ({ browser }) =>
   // --- permissões na interface
   await expect(operador.getByRole('link', { name: 'Administração' })).toHaveCount(0);
   await closeIssue(lider);
-  await lider.getByRole('link', { name: 'Indicadores' }).click();
+  await lider.getByRole('link', { name: 'Indicadores gerais' }).click();
   await lider.getByRole('tab', { name: 'Relatórios' }).click();
   await expect(lider.getByRole('heading', { name: 'Indicadores gerenciais' })).toBeVisible();
   await expect(lider.getByText('Comparativo entre áreas')).toBeVisible();
@@ -268,7 +268,7 @@ for (const [name, viewport] of [['tablet', { width: 820, height: 1180 }], ['celu
     await page.getByRole('button', { name: 'Abrir menu' }).click();
     await page.getByRole('link', { name: 'Pendências', exact: true }).click();
     await page.getByRole('tab', { name: 'Por área' }).click();
-    await page.getByRole('link', { name: /^Manutenção/ }).click();
+    await page.getByLabel('Áreas').getByRole('link', { name: /^Manutenção/ }).click();
     await expect(page.getByRole('heading', { name: 'Manutenção' })).toBeVisible();
     await noHorizontalScroll();
     await page.screenshot({ path: `${SHOTS}/${name}-area.png` });
@@ -307,7 +307,7 @@ test('15. ordem de manutenção: abrir, aceitar, acompanhar e finalizar', async 
     expect((await adminApi.post('/api/admin/part-numbers', { data: { code, description } })).ok()).toBe(true);
 
   // anyone opens an order in a few taps
-  await operador.getByRole('link', { name: 'Ordens de Manutenção' }).click();
+  await operador.getByRole('link', { name: 'Manutenção', exact: true }).click();
   await operador.getByRole('button', { name: 'Abrir OS' }).click();
   const dlg = operador.getByRole('dialog', { name: 'Abrir ordem de manutenção' });
   await dlg.getByLabel('Setor').selectOption({ label: 'Produção' });
@@ -463,7 +463,7 @@ test('17. ordem de ajuste: processista atende e só Processos vê o dashboard', 
   await tec.goto('/pendencias');
   await expect(tec).toHaveURL(/\/ajustes$/);
 
-  await operador.getByRole('link', { name: 'Ordens de Ajuste' }).click();
+  await operador.getByRole('link', { name: 'Engenharia de Processos' }).click();
   await operador.getByRole('button', { name: 'Abrir OA' }).click();
   const dlg = operador.getByRole('dialog', { name: 'Abrir ordem de ajuste' });
   await dlg.getByLabel('Setor').selectOption({ label: 'Produção' });
@@ -526,20 +526,23 @@ test('16. administrador visualiza como outro perfil (somente leitura)', async ({
   await expect(page.getByRole('link', { name: 'Pendências', exact: true })).toBeVisible();
 
   // plant panel (Power BI style): administrator and plant manager only
-  // the admin lands on the analytical dashboard of OS/OA (admin and gestor of Produção)
-  await page.getByRole('link', { name: 'Indicadores' }).click();
-  await expect(page.getByRole('tab', { name: 'Manutenção, ajustes e produção', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // each sector's menu has its own indicators (admin and gestor of Produção see all of them)
+  await page.getByRole('link', { name: 'Manutenção', exact: true }).click();
+  await page.getByRole('tab', { name: 'Indicadores', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Distribuição de problemas' }).or(page.getByText(/Nenhuma OS com esses filtros/))).toBeVisible();
-  await page.getByRole('radio', { name: 'Ajustes (OA)' }).click();
+  await page.getByRole('link', { name: 'Engenharia de Processos' }).click();
+  await page.getByRole('tab', { name: 'Indicadores de ajustes' }).click();
   await expect(page.getByRole('heading', { name: 'Distribuição dos motivos' }).or(page.getByText(/Nenhuma OA com esses filtros/))).toBeVisible();
   // the side panel opens over the dashboard and closes back to the overview
   await page.getByRole('button', { name: 'Pesquisar ordens' }).click();
   await expect(page.getByRole('complementary', { name: 'Detalhes' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar' }).click();
   await expect(page.getByRole('complementary', { name: 'Detalhes' })).toHaveCount(0);
-  // production: plan of the PCP × reported, same screen
-  await page.getByRole('radio', { name: 'Produção' }).click();
+  // production: plan of the PCP × reported
+  await page.getByRole('link', { name: 'Produção', exact: true }).click();
+  await page.getByRole('tab', { name: 'Indicadores', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Prioridades do PCP' })).toBeVisible();
+  await page.getByRole('link', { name: 'Indicadores gerais' }).click();
   await page.getByRole('tab', { name: 'Painel da planta' }).click();
   await expect(page.getByRole('tab', { name: 'Painel da planta' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Dias sem máquina parada')).toBeVisible();
