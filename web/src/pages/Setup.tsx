@@ -1,13 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Download, History, Hourglass, MessageSquare, Play, Timer, Wrench, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Download, FileSpreadsheet, History, Hourglass, MessageSquare, Play, Timer, Wrench, X } from 'lucide-react';
 import { DateTime } from 'luxon';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { nearestPns } from '@shared/production';
 import { AFTER_SETUP_STOPS, SETUP_CHECKLIST, SETUP_STATE_LABEL, TOOL_DELAY_REASONS, type SetupState } from '@shared/pcp';
 import { Button, Card as UiCard, cx, Empty, ErrorBox, Input, Kpi, Modal, Segmented, Select, Spinner, Textarea } from '../components/ui';
 import { errorMessage, get, post, qs, withSlot } from '../lib/api';
 import { tz } from '../lib/format';
 import { useMe } from '../lib/session';
+
+/** the ficha técnica of the machine and PN, shown to the setup team when the change is done (João, 09/12/2026) */
+const SetupFicha = lazy(() => import('./Fichas').then((m) => ({ default: m.SetupFicha })));
 
 /**
  * Setup inside Fast Response (João, 30/11/2026), in place of the separate "Controle de Setup" app: the tool changes the
@@ -69,6 +72,8 @@ function BoardView() {
   const r = useQuery<Board>({ queryKey: ['producao', 'setup', 'quadro'], queryFn: () => get('/api/setup/quadro') });
   const now = useNow(1000);
   const [modal, setModal] = useState<null | { kind: 'start' | 'finish' | 'production' | 'cancel' | 'import' | 'pcp' | 'note'; s?: SetupItem }>(null);
+  const [ficha, setFicha] = useState<null | { machine: string; pn: string }>(null);
+  const fichas = me.role === 'admin' || !!me.fichasReleased;
   const refresh = () => qc.invalidateQueries({ queryKey: ['producao', 'setup'] });
   if (r.error) return <ErrorBox error={r.error} onRetry={() => r.refetch()} />;
   const d = r.data;
@@ -95,6 +100,7 @@ function BoardView() {
                 <p className="text-xs text-gray-600">Início {at(s.startedAt)}{s.operatorName ? ` · ${s.operatorName}` : ''}{s.estimatedMin ? ` · previsto ${hm(s.estimatedMin)}` : ''}</p>
                 {late && <p className="flex items-center gap-1 text-xs font-medium text-red-700"><AlertTriangle size={13} />Passou de 2h30: ao finalizar, informe o motivo.</p>}
                 <Button kind="primary" className="w-full" onClick={() => setModal({ kind: 'finish', s })}><CheckCircle2 size={16} />Finalizar troca</Button>
+                {fichas && <Button size="sm" kind="ghost" className="w-full" onClick={() => setFicha({ machine: s.machine, pn: s.pn })}><FileSpreadsheet size={15} />Ver ficha técnica</Button>}
               </Card>
             );
           })}
@@ -104,6 +110,7 @@ function BoardView() {
               <div className="font-mono text-4xl font-bold tabular text-amber-800">{clock(now - +new Date(s.finishedAt!))}</div>
               <p className="text-xs text-gray-600">Troca em {hm(s.setupMin)} · máquina parada desde {at(s.finishedAt)}</p>
               <Button kind="primary" className="w-full" onClick={() => setModal({ kind: 'production', s })}><Play size={16} />Produção iniciou</Button>
+              {fichas && <Button size="sm" kind="ghost" className="w-full" onClick={() => setFicha({ machine: s.machine, pn: s.pn })}><FileSpreadsheet size={15} />Ver ficha técnica</Button>}
             </Card>
           ))}
         </div>
@@ -134,7 +141,9 @@ function BoardView() {
         </Modal>
       )}
       {modal?.kind === 'start' && modal.s && <StartModal s={modal.s} onClose={() => setModal(null)} onDone={refresh} />}
-      {modal?.kind === 'finish' && modal.s && <FinishModal s={modal.s} target={d.targetMin} onClose={() => setModal(null)} onDone={refresh} />}
+      {modal?.kind === 'finish' && modal.s && <FinishModal s={modal.s} target={d.targetMin} onClose={() => setModal(null)}
+        onDone={() => { refresh(); if (fichas) setFicha({ machine: modal.s!.machine, pn: modal.s!.pn }); }} />}
+      {ficha && <Suspense fallback={null}><SetupFicha machine={ficha.machine} pn={ficha.pn} onClose={() => setFicha(null)} /></Suspense>}
       {modal?.kind === 'production' && modal.s && <ProductionModal s={modal.s} onClose={() => setModal(null)} onDone={refresh} />}
       {modal?.kind === 'cancel' && modal.s && <CancelModal s={modal.s} onClose={() => setModal(null)} onDone={refresh} />}
       {modal?.kind === 'note' && modal.s && <NoteModal s={modal.s} onClose={() => setModal(null)} onDone={refresh} />}

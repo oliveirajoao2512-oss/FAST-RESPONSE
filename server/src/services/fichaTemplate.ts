@@ -1,5 +1,5 @@
 import { evaluateAll, formulaRefs, isError, type FResult, type FValue } from '../../../shared/formula.js';
-import type { FichaBorder, FichaCell, FichaField, FichaImage, FichaLayout, FichaStyle, FichaValues } from '../../../shared/fichas.js';
+import type { FichaBorder, FichaCell, FichaCqiItem, FichaField, FichaImage, FichaLayout, FichaStyle, FichaValues } from '../../../shared/fichas.js';
 import { typedValue } from '../../../shared/fichas.js';
 import { colIndex, colName, escapeXml, readZip, unescapeXml, XlsxError, zip } from './xlsx.js';
 
@@ -609,6 +609,50 @@ export function parseModel(buf: Buffer, overrides: FieldOverrides = {}): ParsedM
     const x = X(a); const y = Y(br + 1); const w = X(b + 1) - x; const h = Y(end) - y;
     if (w > 20 && h > 20) picture = { col: a, row: br, x, y, w, h, drawingPath };
   }
+  // ---- the CQI-23 check list: lines whose NOM reads a nominal of the ficha (models keep it in "Check List" sheets)
+  const cqi: FichaCqiItem[] = [];
+  const tolFields = new Map(fields.filter((f) => f.min || f.max).map((f) => [f.ref, f]));
+  for (const name of sheetNames) {
+    if (name === sheetName || !/CHECK/.test(norm(name)) || /PRE.?FECH/.test(norm(name))) continue;
+    const cx = text(sheetPaths.get(name)!);
+    // a check list with many broken references (#REF!, model 18) is not trusted: the critical fields stand in for it
+    if (!cx) continue;
+    const forms = [...cx.matchAll(/<f\b[^>]*>([^<]*)<\/f>/g)];
+    if (forms.filter((m) => m[1].includes('#REF!')).length > forms.length * 0.1) continue;
+    const rows = new Map<number, RawCell[]>();
+    for (const c of sheetCells(cx, shared)) rows.set(c.r, [...(rows.get(c.r) ?? []), c]);
+    for (const r of [...rows.keys()].sort((a, b) => a - b)) {
+      const line = rows.get(r)!.sort((a, b) => a.c - b.c);
+      const str = (c: RawCell) => (typeof c.value === 'string' ? c.value.replace(/\s+/g, ' ').trim() : '');
+      const unitLike = (t: string) => /^\(?\s*(°C|ºC|SEG|S|%|MM|BAR|MM\/S|RPM|KGF?|G|CM³?)\s*\)?$/i.test(t);
+      // a row may hold several check list blocks side by side: each NOM cell takes the label and unit to its left
+      line.forEach((cell, i) => {
+        if (!cell.f) return;
+        let ref: string | null = null;
+        for (const m of cell.f.matchAll(/(?:'((?:[^']|'')+)'|([A-Za-z0-9_.]+))!\$?([A-Z]{1,3})\$?(\d+)/g)) {
+          const sh = (m[1] ?? m[2]).replace(/''/g, "'");
+          if (sh === sheetName && tolFields.has(`${m[3]}${m[4]}`)) { ref = `${m[3]}${m[4]}`; break; }
+        }
+        if (!ref || cqi.some((x) => x.ref === ref)) return;
+        let unit: string | undefined;
+        let label = '';
+        for (let j = i - 1; j >= 0; j--) {
+          const t = str(line[j]);
+          if (!t || /^#/.test(t) || /^[-\d.,]+$/.test(t)) continue;
+          if (unitLike(t)) { unit ??= t.replace(/^\(\s*|\s*\)$/g, ''); continue; }
+          label = t;
+          break;
+        }
+        // the ficha's item number in front: model 17 has three "ZONA 1" (one per head)
+        const own = tolFields.get(ref)!.label;
+        const num = /^(\d+)\s*·/.exec(own)?.[1];
+        const text = label || own.replace(/^\d+\s*·\s*/, '') || ref;
+        cqi.push({ ref, label: num && !/^\d/.test(text) ? `${num} · ${text}` : text, ...(unit ? { unit } : {}) });
+      });
+    }
+  }
+  // the critical (shaded) parameters are controlled every shift too (footer of the models)
+  for (const f of fields) if (f.critical && (f.min || f.max) && !cqi.some((x) => x.ref === f.ref)) cqi.push({ ref: f.ref, label: f.label || f.ref });
   const layout: FichaLayout = {
     sheet: sheetName,
     width: X(c1 + 1),
@@ -623,6 +667,7 @@ export function parseModel(buf: Buffer, overrides: FieldOverrides = {}): ParsedM
     auto,
   };
   if (picture) layout.picture = { x: picture.x, y: picture.y, w: picture.w, h: picture.h };
+  if (cqi.length) layout.cqi = cqi;
   return { files, sheetName, sheetPath, sheetNames, sheetPaths, layout, media, productPicture, picture };
 }
 

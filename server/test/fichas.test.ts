@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { diffValues } from '../../shared/fichas.js';
+import { chartLines, diffValues, fichaMachineFor, samePn, withFichaDefaults, FICHA_CYCLE_TEXT, FICHA_WEIGHT_TEXT } from '../../shared/fichas.js';
 import { evaluateFormula } from '../../shared/formula.js';
 import { one, q } from '../src/db.js';
 import { generateFicha, parseModel, readFichaValues } from '../src/services/fichaTemplate.js';
@@ -55,6 +55,32 @@ describe('Ficha técnica: modelos da empresa', () => {
     expect(cell(rev, 'C3') ?? null).toBe(null);
     // the rest of the package is the model's: same sheets, same pictures (the sample product picture is taken out)
     expect(wb.sheets.map((s) => s.name)).toEqual(['FT1 - Sopradora', 'Check List1 (2)', 'Check List2 (2)', 'Revisão', 'Rev Do documento ', 'Check List1 (2) - PRE-FECH.', 'Check List2 (2) - PRE-FECH.']);
+  });
+
+  it('acha o gráfico dos pontos e o check list do CQI no modelo', () => {
+    const m = parseModel(MODEL_14);
+    const g = chartLines(m.layout);
+    expect(g).toHaveLength(1);
+    expect(g[0].lines[0]).toEqual({ pos: 'BE20', value: 'BI20', item: '25' });
+    expect(g[0].lines).toHaveLength(18);
+    expect(m.layout.cqi!.slice(0, 2)).toEqual([{ ref: 'O20', label: '1 · ZONA 1 - ALIMENTAÇÃO', unit: '°C' }, { ref: 'O24', label: '2 · ZONA 2 - COMPRES. 1', unit: '°C' }]);
+    expect(m.layout.cqi!.some((x) => x.ref === 'CF76')).toBe(true);
+    // model 18: check list full of #REF! → the critical (shaded) fields
+    const m18 = parseModel(fs.readFileSync(path.join(DIR, 'em branco 18.xlsx')));
+    expect(m18.layout.cqi!.every((x) => m18.layout.fields.find((f) => f.ref === x.ref)?.critical)).toBe(true);
+  });
+
+  it('máquina da ficha, PN e textos padrão de ciclo e peso', () => {
+    expect(fichaMachineFor('17A', ['17'])).toBe('17');
+    expect(fichaMachineFor('INJETORA 120 T', ['120T'])).toBe('120T');
+    expect(fichaMachineFor('MC-05', ['5', '15'])).toBe('5');
+    expect(fichaMachineFor('1A', ['14', '15'])).toBe(null);
+    expect(samePn('100.01.0598.01', '10001059801')).toBe(true);
+    expect(samePn('100.01.0598.01 / 100.01.0599.01', '10001059901B')).toBe(true);
+    expect(samePn('100.01.0598.01', '10001059802')).toBe(false);
+    const m = parseModel(MODEL_14);
+    expect(withFichaDefaults(m.layout, {})).toEqual({ BT8: FICHA_CYCLE_TEXT, CE8: FICHA_WEIGHT_TEXT });
+    expect(withFichaDefaults(m.layout, { BT8: '50 s' }).BT8).toBe('50 s');
   });
 
   it('marca parâmetro que saiu da faixa da revisão anterior', () => {
@@ -148,6 +174,58 @@ describe('Ficha técnica: telas e permissões', () => {
     expect((await tecnico.post(`/api/fichas/${id}/revisions/1/sgi`, { done: true })).status).toBe(403);
     expect((await dyego.post(`/api/fichas/${id}/revisions/1/sgi`, { done: true })).status).toBe(200);
     expect((await dyego.get('/api/fichas')).body.fichas[0].sgi_at).toBeTruthy();
+  });
+
+  it('puxa nome e cliente do PN, lista o que roda hoje e registra o CQI', async () => {
+    const id = (await tecnico.get('/api/fichas')).body.fichas[0].id;
+    const f = (await tecnico.get(`/api/fichas/${id}`)).body;
+    expect(f.values.BT8).toBe(FICHA_CYCLE_TEXT);
+    expect(f.values.CE8).toBe(FICHA_WEIGHT_TEXT);
+    expect((await tecnico.get('/api/fichas/pn-info?pn=10001059801')).body).toMatchObject({ name: 'DUTO', source: 'ficha' });
+    await q(`INSERT INTO part_numbers (code, description, customer) VALUES ('10001077701', 'TUBO AR', 'GM')`);
+    expect((await tecnico.get('/api/fichas/pn-info?pn=100.01.0777.01')).body).toEqual({ name: 'TUBO AR', customer: 'GM', source: 'cadastro' });
+
+    // the plan of today has machine 15 with the ficha's PN
+    const adminId = (await one<{ id: string }>(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`))!.id;
+    const plan = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, uploaded_by) VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, $1) RETURNING id`, [adminId]);
+    await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts) VALUES ($1, '15', '10001059801', '{1,2,3}'), ($1, '1A', '10001000001', '{1}')`, [plan!.id]);
+    await q(`INSERT INTO setups (machine, pn, status, source, started_at, finished_at) VALUES ('15', '10001059801', 'finalizado', 'manual', now() - interval '1 hour', now() - interval '10 minutes')`);
+    const h = (await tecnico.get('/api/fichas/hoje')).body;
+    expect(h.rows).toHaveLength(1);
+    expect(h.rows[0]).toMatchObject({ machine: '15', fichaMachine: '15', ficha: { id }, cqi: { due: 'setup', last: null } });
+
+    const miss = await tecnico.post(`/api/fichas/${id}/cqi`, { machine: '15', kind: 'L', reason: 'setup', plantTemp: 28, readings: {} });
+    expect(miss.status).toBe(400);
+    const wrong = await tecnico.post(`/api/fichas/${id}/cqi`, { machine: '17A', kind: 'L', reason: 'setup', plantTemp: 28, readings: { O20: '230' } });
+    expect(wrong.status).toBe(400);
+    const items = (await tecnico.get(`/api/fichas/${id}`)).body;
+    expect(items.values.O20).toBe('230');
+    // only O20 has a nominal in this ficha: the CQI asks only for it
+    const ok = await tecnico.post(`/api/fichas/${id}/cqi`, { machine: '15', kind: 'L', reason: 'setup', plantTemp: 28.5, readings: { O20: '260' }, note: 'Ajustado' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.outOfRange).toBe(1);
+    expect((await outro.post(`/api/fichas/${id}/cqi`, { machine: '15', kind: 'P', reason: 'turno', plantTemp: null, readings: { O20: '230' } })).status).toBe(403);
+    const h2 = (await tecnico.get('/api/fichas/hoje')).body;
+    expect(h2.rows[0].cqi.due).toBe(null);
+    expect(h2.rows[0].cqi.last.by).toBe('Tecnico Processo');
+    const list = (await dyego.get(`/api/fichas/${id}/cqi`)).body.rows;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ machine: '15', kind: 'L', reason: 'setup', plant_temp: 28.5, out_of_range: 1, note: 'Ajustado' });
+    expect(list[0].readings[0]).toMatchObject({ ref: 'O20', nom: '230', min: 220, max: 255, value: '260', out: true });
+    const old = (await dyego.get(`/api/fichas/${id}/cqi?from=2020-01-01&to=2020-01-31`)).body.rows;
+    expect(old).toHaveLength(0);
+    const notes = (await dyego.get('/api/notifications')).body;
+    const all = Array.isArray(notes) ? notes : notes.items ?? notes.notifications;
+    expect(all[0].title).toMatch(/CQI fora da tolerância/);
+
+    // the setup team sees the ficha of the change (read only), not the list
+    const s = await createUser('Setup Um', 'setupista', null);
+    const setupista = await new Client(ctx.app).login(s.email);
+    expect((await setupista.get('/api/fichas/para-setup?machine=15&pn=10001059801')).body).toEqual({ id });
+    expect((await setupista.get(`/api/fichas/${id}`)).status).toBe(200);
+    expect((await setupista.get('/api/fichas')).status).toBe(403);
+    expect((await setupista.post(`/api/fichas/${id}/cqi`, { machine: '15', kind: 'P', reason: 'turno', plantTemp: null, readings: { O20: '230' } })).status).toBe(403);
+    expect((await setupista.get('/api/fichas/para-setup?machine=16&pn=10001059801')).body).toEqual({ id: null });
   });
 
   it('revisão salva não muda nem é apagada (banco)', async () => {

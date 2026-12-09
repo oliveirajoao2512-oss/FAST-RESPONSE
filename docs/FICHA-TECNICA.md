@@ -66,3 +66,29 @@ Lido da aba da ficha (a primeira que começa com "FT"):
 Nos modelos da 18 (Check List1 e Check List2) e das 2, 3, 8… (Check List … PRE-FECH.) várias células dos check-lists
 estão com `#REF!` (referência quebrada no próprio modelo). O sistema mantém como está; vale corrigir no modelo e enviar
 a nova versão pela tela de Modelos.
+
+## Ajustes de 09/12/2026 (pedido do João)
+
+1. **PN puxa nome e cliente**: ao digitar o PART NUMBER, NOME DA PEÇA e CLIENTE vêm de uma ficha anterior do mesmo PN
+   ou do cadastro de PNs (Gestão → Cadastros). Só preenche campo vazio (ou o que ele mesmo preencheu antes).
+   `GET /api/fichas/pn-info?pn=`.
+2. **Ciclo e peso padrão** em todas as fichas: CICLO = "Cfm.Planejamento da Produção", PESO = "Conforme AutoControle"
+   (texto usado pela empresa). Fichas novas já abrem assim; as antigas recebem ao salvar a próxima revisão.
+3. **Gráfico dos pontos** (botão Gráfico): posição (PONTO/PNT) × nominal % de cada tabela GRÁFICO, com a faixa de
+   tolerância. Só na tela; o Excel do SGI continua idêntico ao modelo. Detecção em `chartLines` (shared/fichas.ts).
+4. **CQI-23** (migration 039, tabela `ficha_cqi`):
+   - itens = linhas do Check List do modelo cujo NOM lê um nominal da ficha (mais os parâmetros críticos/sombreados);
+     check list com muitos `#REF!` (modelo 18) é ignorado e valem os críticos;
+   - o processista digita o valor lido na máquina, temperatura da fábrica, P (produção) ou L (liberação); data, turno
+     e técnico são automáticos; nominal/mín./máx. vêm da revisão atual da ficha; fora da tolerância avisa quem acompanha
+     as fichas;
+   - **pendente** quando: setup finalizado na máquina depois do último CQI (liberação), OS com máquina parada de 4 h
+     ou mais encerrada depois do último CQI, ou nenhum CQI no turno atual.
+5. **Em máquina hoje** (aba padrão do processista): máquinas × PNs do dia (plano do PCP, o que roda na hora, setups e
+   produção lançada), com a ficha e o status do CQI. Abrir a ficha mostra "Preencher CQI" e "Atualizar ficha" (salvar
+   pede o motivo). Máquina da planta → ficha: 17A/17B usam a ficha da 17, "INJETORA 120 T" a da 120T.
+6. **Banco de fichas** (outra aba): cliente → PN → máquina. Ao abrir, a aba "CQI preenchidos" lista os CQIs com filtro
+   por data.
+7. **Setup**: ao finalizar a troca (e pelo botão "Ver ficha técnica" no cartão) aparece a ficha da máquina e do PN, só
+   leitura, para o setupista passar os parâmetros. Vale para o setup depois que as fichas forem liberadas
+   (`fichas.released`).

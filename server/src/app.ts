@@ -43,9 +43,10 @@ const ORDER_ONLY: Partial<Record<Role, { routes: RegExp; message: string }>> = {
     routes: /^\/api\/(auth\/|oa(\/|\?|$)|os(\/|\?|$)|fichas(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
     message: 'Seu acesso é somente às Ordens de Ajuste e de Manutenção.',
   },
-  // the setup team: the Setup board, and opening (and following) maintenance and adjustment orders
+  // the setup team: the Setup board, the ficha técnica of the change just done (read only), and opening (and following)
+  // maintenance and adjustment orders
   setupista: {
-    routes: /^\/api\/(auth\/|setup(\/|\?|$)|os(\/|\?|$)|oa(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
+    routes: /^\/api\/(auth\/|setup(\/|\?|$)|fichas\/(para-setup|\d+|models\/versions\/\d+\/(layout|media\/))|os(\/|\?|$)|oa(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
     message: 'Seu acesso é somente ao Setup e à abertura de Ordens de Manutenção e de Ajuste.',
   },
 };
