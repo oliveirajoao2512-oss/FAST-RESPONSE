@@ -89,11 +89,11 @@ export async function deliverPush(limit = 50) {
   let failed = 0;
   for (const r of rows) {
     const n = (await q<any>(
-      `SELECT n.user_id, n.type, n.title, n.body, n.issue_id, n.work_order_id, w.domain
+      `SELECT n.user_id, n.type, n.title, n.body, n.issue_id, n.work_order_id, n.link, w.domain
          FROM notifications n LEFT JOIN work_orders w ON w.id = n.work_order_id WHERE n.id = $1`, [r.notification_id]))[0];
     try {
       if (!n) throw new Error('notificação não encontrada');
-      const url = n.type === 'producao_hora' ? '/producao' : n.work_order_id ? `${n.domain === 'ajuste' ? '/ajustes' : '/os'}?id=${n.work_order_id}` : n.issue_id ? `/pendencias/${n.issue_id}` : '/notificacoes';
+      const url = n.link ? n.link : n.type === 'producao_hora' ? '/producao' : n.work_order_id ? `${n.domain === 'ajuste' ? '/ajustes' : '/os'}?id=${n.work_order_id}` : n.issue_id ? `/pendencias/${n.issue_id}` : '/notificacoes';
       const res = await pushToUser(n.user_id, {
         title: n.title, body: n.body, url, tag: n.work_order_id ?? n.issue_id ?? (n.type === 'producao_hora' ? 'producao_hora' : undefined), urgent: URGENT_TYPES.has(n.type),
       });

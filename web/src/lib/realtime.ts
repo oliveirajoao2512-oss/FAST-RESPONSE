@@ -30,12 +30,13 @@ export function useRealtime(enabled: boolean): ConnState {
       if (keys.includes('quality')) qc.invalidateQueries({ queryKey: ['quality'] });
       if (keys.includes('os')) qc.invalidateQueries({ queryKey: ['os'] });
       if (keys.includes('setup')) qc.invalidateQueries({ queryKey: ['producao', 'setup'] });
+      if (keys.includes('fichas')) qc.invalidateQueries({ queryKey: ['fichas'] });
       if (keys.some((k) => k.startsWith('issue'))) {
         // only what can show pendências: production, OS/OA lists and admin catalogs never do (saves bandwidth)
         qc.invalidateQueries({ predicate: (q) => {
           const k = String(q.queryKey[0]);
           if (k === 'os') return q.queryKey[1] === 'tela';
-          return !['me', 'meta', 'notifications', 'producao', 'settings', 'assets', 'assets-all'].includes(k) && !k.startsWith('admin-');
+          return !['me', 'meta', 'notifications', 'producao', 'settings', 'assets', 'assets-all', 'fichas', 'ficha-layout'].includes(k) && !k.startsWith('admin-');
         } });
       }
     };
@@ -60,6 +61,7 @@ export function useRealtime(enabled: boolean): ConnState {
       es.addEventListener('quality.changed', () => schedule('quality'));
       es.addEventListener('os.changed', () => schedule('os'));
       es.addEventListener('setup.changed', () => schedule('setup'));
+      es.addEventListener('fichas.changed', () => schedule('fichas'));
       es.onerror = () => {
         if (!lostAt) lostAt = Date.now();
         setState(navigator.onLine ? 'reconnecting' : 'offline');

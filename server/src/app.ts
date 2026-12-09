@@ -22,6 +22,7 @@ import { statusBoardRoutes } from './routes/statusBoard.js';
 import { productionRoutes } from './routes/production.js';
 import { productionPanelRoutes } from './routes/productionPanel.js';
 import { pcpRoutes } from './routes/pcp.js';
+import { fichaRoutes } from './routes/fichas.js';
 import { setupRoutes } from './routes/setup.js';
 import { productionRoundRoutes } from './routes/productionRound.js';
 import { productionStaffRoutes } from './routes/productionStaff.js';
@@ -39,7 +40,7 @@ const ORDER_ONLY: Partial<Record<Role, { routes: RegExp; message: string }>> = {
     message: 'Seu acesso é somente às Ordens de Manutenção e de Ajuste.',
   },
   tecnico_processo: {
-    routes: /^\/api\/(auth\/|oa(\/|\?|$)|os(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
+    routes: /^\/api\/(auth\/|oa(\/|\?|$)|os(\/|\?|$)|fichas(\/|\?|$)|events(\?|$)|notifications(\/|\?|$)|push\/|health(\?|$))/,
     message: 'Seu acesso é somente às Ordens de Ajuste e de Manutenção.',
   },
   // the setup team: the Setup board, and opening (and following) maintenance and adjustment orders
@@ -141,6 +142,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(productionLaunchRoutes);
   await app.register(pcpRoutes);
   await app.register(setupRoutes);
+  await app.register(fichaRoutes);
 
   app.all('/api/*', async (_req, reply) => reply.code(404).send({ erro: 'Rota não encontrada.', codigo: 'nao_encontrado' }));
 

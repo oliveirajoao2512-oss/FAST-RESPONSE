@@ -34,6 +34,13 @@ export interface AppConfig {
     /** people released one by one to see the Indicadores of maintenance, adjustments and production (João, 08/12/2026: Jose Domingues) */
     indicators?: string[];
   };
+  /** Ficha Técnica de Processo (João, 09/12/2026): only the administrator while it is being built */
+  fichas: {
+    /** process technicians, the Processos area and the plant manager fill the fichas */
+    released: boolean;
+    /** who is warned of every saved ficha, to upload it to the SGI (João and Dyego); empty = the administrators */
+    notify: string[];
+  };
   workflow: {
     requireValidation: boolean;
     /** Whoever completed the issue may not validate it (unless true). */
@@ -114,6 +121,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     dueSoonHours: 4,
   },
   pcp: { released: false, setupDashboard: false, users: [], launchers: [], indicators: [] },
+  fichas: { released: false, notify: [] },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,

@@ -21,7 +21,7 @@ const MAX_TOTAL = 120 * 1024 * 1024;
 
 export class XlsxError extends Error {}
 
-function readZip(buf: Buffer): Map<string, () => Buffer> {
+export function readZip(buf: Buffer): Map<string, () => Buffer> {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
@@ -240,7 +240,7 @@ export function writeXlsx(sheets: OutSheet[]): Buffer {
   return zip(files.map(([n, c]) => [n, Buffer.from(c, 'utf8')]));
 }
 
-function zip(files: [string, Buffer][]): Buffer {
+export function zip(files: [string, Buffer][]): Buffer {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
