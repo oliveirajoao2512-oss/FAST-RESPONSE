@@ -40,6 +40,7 @@ export function Layout() {
       setParams(params, { replace: true });
     }
   }, [params, setParams]);
+  const quality = useQualityAccess(me);
   const counts = useQuery({ queryKey: ['area-counts'], queryFn: () => get('/api/dashboard'), staleTime: 30_000 });
 
   useEffect(() => {
@@ -80,8 +81,17 @@ export function Layout() {
       <NavLink to="/" end className={link}><Gauge size={18} />Painel geral</NavLink>
       {groupLink(groups.pendencias, badge(myOverdue, 'Atrasadas da sua área'))}
       <NavLink to="/fast-response" className={link}><Siren size={18} />Fast Response</NavLink>
-      {groups.sectors.map((g) => g.tabs.length > 0 && <div key={g.key}>{groupLink(g, g.key === 'manutencao' ? badge(waitingOs, 'Aguardando aceite ou análise') : g.key === 'processos' ? badge(waitingOa, 'Ordens de ajuste aguardando aceite') : undefined)}</div>)}
-      {groups.indicadores.tabs.length > 0 && groupLink(groups.indicadores)}
+      <NavLink to="/os" className={link}>
+        <Wrench size={18} /><span className="flex-1">Ordens de Manutenção</span>{badge(waitingOs, 'Aguardando aceite ou análise')}
+      </NavLink>
+      <NavLink to="/ajustes" className={link}>
+        <SlidersHorizontal size={18} /><span className="flex-1">Ordens de Ajuste</span>{badge(waitingOa, 'Aguardando aceite')}
+      </NavLink>
+      {(canEditFichas(me, me.area?.slug, me.fichasReleased) || me.fichasNotify) && <NavLink to="/fichas" className={link}><FileSpreadsheet size={18} />Fichas técnicas</NavLink>}
+      {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
+ {groups.pcp.tabs.length > 0 && groupLink(groups.pcp)}
+      {quality && <NavLink to="/qualidade" className={link}><ClipboardCheck size={18} />Resposta Rápida</NavLink>}
+      {groupLink(groups.indicadores)}
       {groups.admin.tabs.length > 0 && groupLink(groups.admin)}
     </nav>
   );
@@ -387,7 +397,6 @@ interface NavGroup { key: string; label: string; icon: typeof Gauge; tabs: NavTa
 
 function useNavGroups() {
   const me = useMe();
-  const quality = useQualityAccess(me);
   const meta = useMeta();
   const { pathname } = useLocation();
   const firstArea = meta?.areas.find((a) => a.id === me.area?.id) ?? meta?.areas[0];
@@ -399,6 +408,17 @@ function useNavGroups() {
       { to: '/aprovacoes', label: 'Aprovações' },
     ],
   };
+  const indicadores: NavGroup = {
+    key: 'indicadores', label: 'Indicadores', icon: BarChart3, tabs: [
+      ...(orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted).length ? [{ to: '/indicadores-ordens', label: canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted) ? 'Manutenção, ajustes e produção' : 'Manutenção e ajustes' }]
+        : canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted) ? [{ to: '/indicadores-ordens', label: 'Produção' }] : []),
+      ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
+      ...(canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) ? [{ to: '/indicadores-setup', label: 'Desempenho de setup' }] : []),
+      ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),
+      { to: '/ranking', label: 'Ranking mensal' },
+      ...(can.viewStatusBoard(me) ? [{ to: '/tela', label: 'Status da fábrica (TV)' }] : []),
+    ],
+  };
   const admin: NavGroup = {
     key: 'admin', label: 'Administração', icon: Settings, tabs: [
       ...(can.manageUsers(me) ? [{ to: '/admin/usuarios', label: 'Usuários' }] : []),
@@ -407,53 +427,15 @@ function useNavGroups() {
       ...(can.viewAudit(me) ? [{ to: '/admin/auditoria', label: 'Auditoria' }] : []),
     ],
   };
-  // one entry per department: each one gathers its orders, boards and indicators (the URLs stay the same, only the menu changed)
-  const orderDash = orderAnalyticsDomains(me, me.area?.slug, me.indicatorsGranted);
-  const prodDash = canSeeProductionPanel(me, me.area?.slug, me.pcpGranted || me.indicatorsGranted);
-  const sectors: NavGroup[] = [
-    {
-      key: 'producao', label: 'Produção', icon: Factory, tabs: [
-        ...(canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) ? [{ to: '/producao', label: 'Apontamento' }] : []),
-        ...(prodDash ? [{ to: '/indicadores/producao', label: 'Indicadores' }] : []),
-      ],
-    },
-    {
-      key: 'pcp', label: 'PCP', icon: CalendarRange, tabs: [
-        ...(canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
-      ],
-    },
-    {
-      key: 'manutencao', label: 'Manutenção', icon: Wrench, tabs: [
-        { to: '/os', label: 'Ordens de Manutenção' },
-        ...(orderDash.includes('manutencao') ? [{ to: '/indicadores/manutencao', label: 'Indicadores' }] : []),
-      ],
-    },
-    {
-      key: 'processos', label: 'Engenharia de Processos', icon: SlidersHorizontal, tabs: [
-        { to: '/ajustes', label: 'Ordens de Ajuste' },
-        ...(canRunSetup(me, me.area?.slug, me.pcpReleased) ? [{ to: '/setup', label: 'Setup' }] : []),
-        ...(canEditFichas(me, me.area?.slug, me.fichasReleased) || me.fichasNotify ? [{ to: '/fichas', label: 'Fichas técnicas' }] : []),
-        ...(orderDash.includes('ajuste') ? [{ to: '/indicadores/ajustes', label: 'Indicadores de ajustes' }] : []),
-        ...(canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) ? [{ to: '/indicadores-setup', label: 'Desempenho de setup' }] : []),
-      ],
-    },
-    {
-      key: 'qualidade', label: 'Qualidade', icon: ClipboardCheck, tabs: [
-        ...(quality ? [{ to: '/qualidade', label: 'Resposta Rápida' }] : []),
-      ],
-    },
-  ];
-  const indicadores: NavGroup = {
-    key: 'indicadores', label: 'Indicadores gerais', icon: BarChart3, tabs: [
-      ...(plantPanelDomains(me, me.area?.slug).length ? [{ to: '/painel-planta', label: 'Painel da planta' }] : []),
-      ...(can.viewReports(me) ? [{ to: '/relatorios', label: 'Relatórios' }] : []),
-      { to: '/ranking', label: 'Ranking mensal' },
-      ...(can.viewStatusBoard(me) ? [{ to: '/tela', label: 'Status da fábrica (TV)' }] : []),
+  const pcp: NavGroup = {
+    key: 'pcp', label: 'PCP e Setup', icon: CalendarRange, tabs: [
+      ...(canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) ? [{ to: '/pcp', label: 'Planejamento diário' }, { to: '/carga-maquina', label: 'Carga máquina' }] : []),
+      ...(canRunSetup(me, me.area?.slug, me.pcpReleased) ? [{ to: '/setup', label: 'Setup' }] : []),
     ],
   };
   const isOn = (t: NavTab) => (t.match ? t.match(pathname) : pathname === t.to || pathname.startsWith(`${t.to}/`));
-  const current = [pendencias, ...sectors, indicadores, admin].find((g) => g.tabs.some(isOn));
-  return { pendencias, sectors, indicadores, admin, current, isOn };
+  const current = [pendencias, pcp, indicadores, admin].find((g) => g.tabs.some(isOn));
+  return { pendencias, pcp, indicadores, admin, current, isOn };
 }
 
 function SectionTabs({ areaOverdue }: { areaOverdue: (id: number) => number }) {
