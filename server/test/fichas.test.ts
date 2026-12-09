@@ -188,11 +188,14 @@ describe('Ficha técnica: telas e permissões', () => {
     // the plan of today has machine 15 with the ficha's PN
     const adminId = (await one<{ id: string }>(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`))!.id;
     const plan = await one<{ id: number }>(`INSERT INTO production_plans (plan_date, uploaded_by) VALUES ((now() AT TIME ZONE 'America/Sao_Paulo')::date, $1) RETURNING id`, [adminId]);
-    await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts) VALUES ($1, '15', '10001059801', '{1,2,3}'), ($1, '1A', '10001000001', '{1}')`, [plan!.id]);
-    await q(`INSERT INTO setups (machine, pn, status, source, started_at, finished_at) VALUES ('15', '10001059801', 'finalizado', 'manual', now() - interval '1 hour', now() - interval '10 minutes')`);
+    await q(`INSERT INTO production_plan_items (plan_id, machine, pn, shifts) VALUES ($1, '15', '10001059801', '{1,2,3}'), ($1, '15', '10001059901', '{1,2,3}'), ($1, '1A', '10001000001', '{1}')`, [plan!.id]);
+    await q(`INSERT INTO setups (machine, pn, status, source, started_at, finished_at) VALUES ('15', '10001059801 / 10001059901', 'finalizado', 'manual', now() - interval '1 hour', now() - interval '10 minutes')`);
     const h = (await tecnico.get('/api/fichas/hoje')).body;
     expect(h.rows).toHaveLength(1);
     expect(h.rows[0]).toMatchObject({ machine: '15', fichaMachine: '15', ficha: { id }, cqi: { due: 'setup', last: null } });
+    // co-products of the same mould are one card
+    expect(h.rows[0].pn).toBe('10001059801 / 10001059901');
+    expect((await tecnico.get('/api/fichas/pn-info?pn=10001059801%20%2F%2010001059901')).body).toMatchObject({ name: 'DUTO' });
 
     const miss = await tecnico.post(`/api/fichas/${id}/cqi`, { machine: '15', kind: 'L', reason: 'setup', plantTemp: 28, readings: {} });
     expect(miss.status).toBe(400);

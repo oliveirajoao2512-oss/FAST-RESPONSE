@@ -346,7 +346,9 @@ export async function fichaRoutes(app: FastifyInstance) {
   // ---- name and customer of a PN: an earlier ficha of the PN, else the PN register (Cadastros)
   app.get('/api/fichas/pn-info', async (req) => {
     await guard(requireUser(req));
-    const { pn } = parse(z.object({ pn: z.string().trim().min(3).max(80) }), req.query);
+    const { pn: typed } = parse(z.object({ pn: z.string().trim().min(3).max(120) }), req.query);
+    // co-products are written "A / B": the first PN names the part
+    const pn = typed.split('/')[0].trim();
     const fichas = await q<{ part_number: string; part_name: string | null; customer: string | null }>(
       `SELECT part_number, part_name, customer FROM fichas WHERE active ORDER BY updated_at DESC`);
     const f = fichas.find((x) => samePn(x.part_number, pn) && (x.part_name || x.customer));
@@ -393,6 +395,36 @@ export async function fichaRoutes(app: FastifyInstance) {
       for (const x of st.pn.split('/')) add(st.machine, x, 'setup');
     }
 
+    // what each machine runs now wins over the rest of the day (João, 09/12/2026: máquina 3 changed 649/650 → 441 this
+    // morning, the old PNs must leave the list)
+    const nowMachines = new Set([...rows.values()].filter((r) => r.now).map((r) => planMachineKey(r.machine)));
+    for (const [k, r] of rows) if (!r.now && nowMachines.has(planMachineKey(r.machine))) rows.delete(k);
+
+    // co-products (same mould, "A / B"): one card and one ficha. Pairs from the co-product list and the setups
+    const parent = new Map<string, string>();
+    const raw = new Map<string, string>();
+    const find = (k: string): string => { const p = parent.get(k) ?? k; if (p === k) return k; const r = find(p); parent.set(k, r); return r; };
+    const union = (list: string[]) => {
+      const keys = list.map((x) => { const k = pnKey(x); if (!raw.has(k)) raw.set(k, x.trim()); return k; }).filter(Boolean);
+      for (const k of keys.slice(1)) { const a = find(keys[0]), b = find(k); if (a !== b) parent.set(b, a); }
+    };
+    for (const c of await q<{ main_pn: string; co_pn: string }>('SELECT main_pn, co_pn FROM coproducts')) union([c.main_pn, c.co_pn]);
+    for (const c of await q<{ pn: string }>(`SELECT pn FROM setups WHERE pn LIKE '%/%' UNION SELECT from_pn FROM setups WHERE from_pn LIKE '%/%'`)) union(c.pn.split('/'));
+    const members = (pn: string) => {
+      const root = find(pnKey(pn));
+      const all = [...raw.keys()].filter((k) => find(k) === root).map((k) => raw.get(k)!);
+      return all.length > 1 ? all.sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })) : [pn];
+    };
+    const merged = new Map<string, { machine: string; pn: string; pns: string[]; now: boolean; sources: Set<string> }>();
+    for (const r of rows.values()) {
+      const pns = members(r.pn);
+      const k = `${planMachineKey(r.machine)}|${find(pnKey(r.pn))}`;
+      const m = merged.get(k) ?? { machine: r.machine, pn: pns.join(' / '), pns, now: false, sources: new Set<string>() };
+      m.now ||= r.now;
+      for (const x of r.sources) m.sources.add(x);
+      merged.set(k, m);
+    }
+
     const fichas = await q<{ id: number; machine: string; part_number: string; part_name: string | null; customer: string | null; revision: number }>(
       'SELECT id, machine, part_number, part_name, customer, revision FROM fichas WHERE active');
     // the CQI: last one of each ficha × machine, setups finished and long stops since then
@@ -407,17 +439,17 @@ export async function fichaRoutes(app: FastifyInstance) {
       `SELECT asset_ref, opened_at, finished_at FROM work_orders WHERE machine_stopped AND finished_at >= $1 AND finished_at - opened_at >= make_interval(hours => $2)
          AND status NOT IN ('cancelada', 'recusada')`, [since, CQI_STOP_HOURS]);
 
-    const out = [...rows.values()].map((r) => {
+    const out = [...merged.values()].map((r) => {
       const fm = fichaMachineFor(r.machine, fichaMachines);
       if (!fm) return null;
-      const f = fichas.find((x) => x.machine.toLowerCase() === fm.toLowerCase() && samePn(x.part_number, r.pn)) ?? null;
+      const f = fichas.find((x) => x.machine.toLowerCase() === fm.toLowerCase() && r.pns.some((p) => samePn(x.part_number, p))) ?? null;
       const mk = planMachineKey(r.machine);
       let due: CqiReason | null = null;
       let dueAt: Date | null = null;
       const l = f ? last.find((x) => x.ficha_id === f.id && planMachineKey(x.mk) === mk) : undefined;
       if (f) {
         const after = l ? new Date(l.created_at).getTime() : 0;
-        const setup = setupsDone.filter((x) => planMachineKey(x.machine) === mk && new Date(x.finished_at).getTime() > after && x.pn.split('/').some((p) => samePn(f.part_number, p)))
+        const setup = setupsDone.filter((x) => planMachineKey(x.machine) === mk && new Date(x.finished_at).getTime() > after && x.pn.split('/').some((p) => r.pns.some((q2) => pnKey(q2) === pnKey(p)) || samePn(f.part_number, p)))
           .sort((x, y) => +new Date(y.finished_at) - +new Date(x.finished_at))[0];
         const stop = stops.filter((x) => planMachineKey(x.asset_ref) === mk && new Date(x.finished_at).getTime() > after)
           .sort((x, y) => +new Date(y.finished_at) - +new Date(x.finished_at))[0];
