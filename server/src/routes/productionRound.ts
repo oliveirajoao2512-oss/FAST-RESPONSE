@@ -103,6 +103,32 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     byMachine.set(code, list);
   }
 
+  // the plan moves a machine to a new PN at a shift change, but the PN only changes through a setup (João, 09/12/2026:
+  // máquina 23 showed 670 in the 2º turno while still making 620.08). A PCP setup of the day into that PN that is
+  // still "programado", with no production of the new PN launched yet, keeps the outgoing PN on the machine. A setup
+  // recorded in the old Controle de Setup app (below) still wins.
+  const pending = await q<{ machine: string; pn: string; from_pn: string; planned_at: Date | null }>(
+    `SELECT machine, pn, from_pn, planned_at FROM setups WHERE source = 'pcp' AND status = 'programado' AND plan_date = $1::date AND from_pn IS NOT NULL`, [shift.date]);
+  for (const st of pending) {
+    const code = codes.get(planMachineKey(st.machine));
+    const list = code ? byMachine.get(code) : undefined;
+    if (!code || !list) continue;
+    const into = st.pn.split('/').map((x) => normalizePn(x)!).filter(Boolean);
+    if (!list.some((r) => into.includes(r.pn))) continue;
+    const since = new Date((st.planned_at ? +new Date(st.planned_at) : start.toMillis()) - 2 * 3600_000);
+    const made = await one(`SELECT 1 FROM production_entries WHERE upper(replace(machine, ' ', '')) = $1 AND pn = ANY($2) AND period_start >= $3 LIMIT 1`, [machineKey(code), into, since]);
+    if (made) continue;
+    const outgoing = st.from_pn.split('/').map((x) => normalizePn(x)!).filter(Boolean);
+    const kept = list.filter((r) => !into.includes(r.pn));
+    for (const x of outgoing) {
+      if (kept.some((r) => r.pn === x)) continue;
+      const pl = all.find((it) => planMachineKey(it.machine) === planMachineKey(code) && it.pn === x);
+      kept.push({ machine: code, pn: x, source: 'plano', op: pl?.op ?? null, setup: null, cycleSeconds: pl?.cycle ?? null, cavities: pl?.cavities ?? null, perHour: null,
+        seq: pl?.seq ?? null, critical: !!pl?.priority, note: pl?.note ?? null, startTime: pl?.startTime ?? null, plannedShift: pl?.qty?.[shift.index - 1] ?? null, producedShift: 0 });
+    }
+    byMachine.set(code, kept);
+  }
+
   // the last setup of each machine (last 24 h) tells what it runs: a machine only changes PN through a setup
   const snap = await setupSnapshot(end.toMillis() - 24 * 3600_000, end.toMillis());
   const latest = new Map<string, SetupRow>();
