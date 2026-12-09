@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains } from '@shared/maintenance';
 import { canSeeProductionPanel, canViewProduction } from '@shared/production';
 import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
+import { canEditFichas } from '@shared/fichas';
 import { Layout, MaintainerLayout } from './components/Layout';
 import { Spinner } from './components/ui';
 import { useQualityAccess } from './lib/quality';
@@ -32,6 +33,8 @@ const PcpPage = lazy(() => import('./pages/Pcp').then((m) => ({ default: m.PcpPa
 const PcpLoadPage = lazy(() => import('./pages/PcpLoad').then((m) => ({ default: m.PcpLoadPage })));
 const SetupPage = lazy(() => import('./pages/Setup').then((m) => ({ default: m.SetupPage })));
 const StatusBoardPage = lazy(() => import('./pages/StatusBoard').then((m) => ({ default: m.StatusBoardPage })));
+const FichasPage = lazy(() => import('./pages/Fichas').then((m) => ({ default: m.FichasPage })));
+const fichasPage = <Suspense fallback={<Spinner />}><FichasPage /></Suspense>;
 const adjPage = <Suspense fallback={<Spinner />}><WorkOrdersPage domain="ajuste" /></Suspense>;
 
 // leadership lands on the factory status screen once per login in each window; reloading or going back stays in the app
@@ -82,6 +85,7 @@ export function App() {
           <Route path={home.slice(1)} element={domain === 'manutencao' ? osPage : adjPage} />
           {/* they may also open (and follow) an order of the other module, without working on it */}
           <Route path={WO_DOMAIN[domain === 'manutencao' ? 'ajuste' : 'manutencao'].path.slice(1)} element={domain === 'manutencao' ? adjPage : osPage} />
+          {me.role === 'tecnico_processo' && canEditFichas(me, null, me.fichasReleased) && <Route path="fichas" element={fichasPage} />}
           <Route path="notificacoes" element={<NotificationsPage />} />
           <Route path="trocar-senha" element={<ChangePasswordPage />} />
           <Route path="*" element={<Navigate to={home} replace />} />
@@ -112,6 +116,7 @@ export function App() {
         {canProgram(me, me.area?.slug, me.pcpReleased, me.pcpGranted) && <Route path="carga-maquina" element={<Suspense fallback={<Spinner />}><PcpLoadPage /></Suspense>} />}
         {canSeeSetupDashboard(me, me.area?.slug, me.setupDashReleased) && <Route path="indicadores-setup" element={<Suspense fallback={<Spinner />}><SetupDashboardPage /></Suspense>} />}
         {canRunSetup(me, me.area?.slug, me.pcpReleased) && <Route path="setup" element={<Suspense fallback={<Spinner />}><SetupPage /></Suspense>} />}
+        {(canEditFichas(me, me.area?.slug, me.fichasReleased) || me.fichasNotify) && <Route path="fichas" element={fichasPage} />}
         <Route path="ranking" element={<RankingPage />} />
         {can.viewReports(me) && <Route path="relatorios" element={<ReportsPage />} />}
         <Route path="notificacoes" element={<NotificationsPage />} />

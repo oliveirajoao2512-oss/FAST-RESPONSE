@@ -225,7 +225,7 @@ export async function fichaRoutes(app: FastifyInstance) {
     const name = safeName(`FT Máquina ${r.machine} - ${r.part_number} - Rev ${String(r.revision).padStart(2, '0')}`) + '.xlsx';
     return reply
       .header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-      .header('content-disposition', `attachment; filename="ficha.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header('content-disposition', `attachment; filename="${name.normalize('NFD').replace(/[^\x20-\x7e]/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`)
       .header('cache-control', 'no-store')
       .send(buf);
   });

@@ -25,6 +25,10 @@ export interface Me extends Actor {
   indicatorsGranted?: boolean;
   /** Desempenho de setup released to Processos and the Plant Manager (setting pcp.setupDashboard) */
   setupDashReleased?: boolean;
+  /** Fichas técnicas released to the process technicians (setting fichas.released) */
+  fichasReleased?: boolean;
+  /** warned of every saved ficha (setting fichas.notify): sees the fichas and marks them sent to the SGI */
+  fichasNotify?: boolean;
 }
 
 interface SessionValue {

@@ -65,7 +65,7 @@ export async function authRoutes(app: FastifyInstance) {
     const cfg = await getConfig();
     const area = u.areaId ? await one('SELECT id, name, slug FROM areas WHERE id = $1', [u.areaId]) : null;
     const unread = await one<{ n: number }>('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [u.id]);
-    return { user: { ...u, area, pcpReleased: cfg.pcp.released, pcpGranted: cfg.pcp.users.includes(u.id), prodLauncher: cfg.pcp.launchers.includes(u.id), indicatorsGranted: (cfg.pcp.indicators ?? []).includes(u.id), setupDashReleased: !!cfg.pcp.setupDashboard, fichasReleased: !!cfg.fichas.released }, timezone: cfg.timezone, unreadNotifications: unread!.n };
+    return { user: { ...u, area, pcpReleased: cfg.pcp.released, pcpGranted: cfg.pcp.users.includes(u.id), prodLauncher: cfg.pcp.launchers.includes(u.id), indicatorsGranted: (cfg.pcp.indicators ?? []).includes(u.id), setupDashReleased: !!cfg.pcp.setupDashboard, fichasReleased: !!cfg.fichas.released, fichasNotify: cfg.fichas.notify.includes(u.id) }, timezone: cfg.timezone, unreadNotifications: unread!.n };
   });
 
   app.post('/api/auth/change-password', { config: { rateLimit: { max: 10, timeWindow: '5 minutes' } } }, async (req) => {

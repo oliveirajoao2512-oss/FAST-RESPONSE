@@ -274,6 +274,12 @@ export function SettingsPage() {
         <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.indicators ?? []} disabled={!editable} onChange={(v) => set('pcp.indicators', v)}
           title="Pessoas que veem os indicadores" text="Veem em Indicadores os painéis de manutenção (OS), ajustes (OA) e produção, só para consulta." /></div>
       </Section>
+      <Section title="Fichas técnicas de processo">
+        <p className="text-sm text-gray-600 sm:col-span-2">Enquanto não estiver liberado, só o administrador (e as pessoas avisadas) usam as Fichas técnicas.</p>
+        <div className="sm:col-span-2">{b('fichas.released', 'Liberar: técnicos de processo, área de Processos e Plant Manager preenchem as fichas')}</div>
+        <div className="sm:col-span-2"><PcpPeople value={cfg.fichas.notify ?? []} disabled={!editable} onChange={(v) => set('fichas.notify', v)}
+          title="Pessoas avisadas a cada ficha salva" text="Recebem o aviso com o Excel no modelo para subir no SGI e marcam a revisão como enviada. Sem ninguém aqui, o aviso vai para os administradores." /></div>
+      </Section>
       <Section title="Fluxo e encerramento">
         <div className="space-y-2 sm:col-span-2">
           {b('workflow.requireValidation', 'Exigir validação da solução (quem abriu ou líder da área)')}

@@ -436,13 +436,16 @@ export function parseModel(buf: Buffer, overrides: FieldOverrides = {}): ParsedM
     const bg = lab ? xfs[lab.s]?.bg : undefined;
     return !!bg && bg !== '#FFFFFF';
   };
+  // rows of parameters: they have a tolerance "(-)" / "(+)" or a nominal read by a formula; other numbers are titles
+  const paramRows = new Set<number>();
+  for (const c of grid) if (c.r > paramRow && c.r < footerRow && (/^\([-+]\)$/.test(textOf(c).trim()) || referenced.has(c.ref))) paramRows.add(c.r);
   for (const c of grid) {
     if (c.r <= paramRow || c.r >= footerRow || c.f !== undefined) continue;
     const t = textOf(c).trim();
     const left = (rowCells.get(c.r) ?? []).filter((x) => x.c < c.c).pop();
     const afterItem = left && /^ITEM$/.test(norm(textOf(left)));
     if (referenced.has(c.ref)) add(c, 'number', labelFor(c));
-    else if (isNum(c) && !inItemCol(c) && !afterItem && !(X(box(c.ref)[2] + 1) - X(c.c) <= 24 && left && textOf(left).trim().length > 2)) add(c, 'number', labelFor(c));
+    else if (isNum(c) && !inItemCol(c) && !afterItem && paramRows.has(c.r) && !(X(box(c.ref)[2] + 1) - X(c.c) <= 24 && left && textOf(left).trim().length > 2)) add(c, 'number', labelFor(c));
     else if (/^x$/i.test(t)) add(c, 'mark', labelFor(c));
   }
   // referenced cells that do not exist in the XML yet (blank model) or sit in merged areas

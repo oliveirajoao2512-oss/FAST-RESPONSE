@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Bell, BellRing, Download, ClipboardList, Factory, Gauge, KeyRound, LayoutList, LogOut, Menu, Plus, Search, Settings,
   Siren, WifiOff, X, BarChart3, ClipboardCheck, Wrench, Eye, SlidersHorizontal, CalendarRange,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -9,6 +10,7 @@ import { ORDER_ONLY_ROLES, ROLE_LABELS, type Role } from '@shared/constants';
 import { WO_DOMAIN, orderAnalyticsDomains, plantPanelDomains, type WoDomain } from '@shared/maintenance';
 import { canSeeProductionPanel, canViewProduction } from '@shared/production';
 import { canProgram, canRunSetup, canSeeSetupDashboard } from '@shared/pcp';
+import { canEditFichas } from '@shared/fichas';
 import { get, post, qs } from '../lib/api';
 import { fmtShort } from '../lib/format';
 import { useMeta } from '../lib/meta';
@@ -85,6 +87,7 @@ export function Layout() {
       <NavLink to="/ajustes" className={link}>
         <SlidersHorizontal size={18} /><span className="flex-1">Ordens de Ajuste</span>{badge(waitingOa, 'Aguardando aceite')}
       </NavLink>
+      {(canEditFichas(me, me.area?.slug, me.fichasReleased) || me.fichasNotify) && <NavLink to="/fichas" className={link}><FileSpreadsheet size={18} />Fichas técnicas</NavLink>}
       {canViewProduction(me, me.area?.slug, me.pcpGranted, me.prodLauncher) && <NavLink to="/producao" className={link}><Factory size={18} />Produção</NavLink>}
  {groups.pcp.tabs.length > 0 && groupLink(groups.pcp)}
       {quality && <NavLink to="/qualidade" className={link}><ClipboardCheck size={18} />Resposta Rápida</NavLink>}
@@ -216,7 +219,7 @@ export function NotificationsBell() {
             <div className="max-h-[60vh] overflow-y-auto">
               {list.data?.length === 0 && <div className="px-3 py-6 text-center text-sm text-gray-500">Nenhuma notificação.</div>}
               {list.data?.map((n: any) => (
-                <button key={n.id} onClick={() => { post('/api/notifications/read', { ids: [n.id] }); setOpen(false); if (n.work_order_id) navigate(`${n.work_order_domain === 'ajuste' ? '/ajustes' : '/os'}?id=${n.work_order_id}`); else if (n.issue_id) openIssue(n.issue_id); else if (n.type === 'producao_hora') navigate('/producao'); }}
+                <button key={n.id} onClick={() => { post('/api/notifications/read', { ids: [n.id] }); setOpen(false); if (n.link) navigate(n.link); else if (n.work_order_id) navigate(`${n.work_order_domain === 'ajuste' ? '/ajustes' : '/os'}?id=${n.work_order_id}`); else if (n.issue_id) openIssue(n.issue_id); else if (n.type === 'producao_hora') navigate('/producao'); }}
                   className={cx('block w-full border-b px-3 py-2 text-left text-sm hover:bg-gray-50', !n.read_at && 'bg-brand-50')}>
                   <div className={cx('font-medium', ['atrasada', 'seguranca_critica', 'escalonamento', 'os_aberta', 'os_cobranca'].includes(n.type) && 'text-red-700')}>{n.title}</div>
                   {n.body && <div className="line-clamp-2 text-gray-600">{n.body}</div>}
@@ -282,8 +285,9 @@ const MenuItem = ({ onClick, children }: { onClick: () => void; children: ReactN
 
 /** Shell for maintainers and process technicians: only their order module, notifications and their own account. */
 /** a module of the order-only profiles: an order module, or the Setup board (Setup profile) */
-type OnlyModule = WoDomain | 'setup';
+type OnlyModule = WoDomain | 'setup' | 'fichas';
 const MODULE_NAV: Record<OnlyModule, { path: string; title: string; icon: ReactNode }> = {
+  fichas: { path: '/fichas', title: 'Fichas técnicas', icon: <FileSpreadsheet size={15} /> },
   manutencao: { path: WO_DOMAIN.manutencao.path, title: WO_DOMAIN.manutencao.title, icon: <Wrench size={15} /> },
   ajuste: { path: WO_DOMAIN.ajuste.path, title: WO_DOMAIN.ajuste.title, icon: <SlidersHorizontal size={15} /> },
   setup: { path: '/setup', title: 'Setup', icon: <CalendarRange size={15} /> },
@@ -291,7 +295,9 @@ const MODULE_NAV: Record<OnlyModule, { path: string; title: string; icon: ReactN
 
 export function MaintainerLayout({ domain }: { domain: OnlyModule }) {
   const conn = useRealtime(true);
+  const me = useMe();
   const tabs: OnlyModule[] = domain === 'setup' ? ['setup', 'manutencao', 'ajuste'] : [domain, domain === 'manutencao' ? 'ajuste' : 'manutencao'];
+  if (me.role === 'tecnico_processo' && canEditFichas(me, null, me.fichasReleased)) tabs.push('fichas');
   return (
     <div className="flex h-full flex-col">
       <PreviewBanner />
