@@ -105,7 +105,7 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
 
   // the plan moves a machine to a new PN at a shift change, but the PN only changes through a setup (João, 09/12/2026:
   // máquina 23 showed 670 in the 2º turno while still making 620.08). A PCP setup of the day into that PN that is
-  // still "programado" keeps the outgoing PN on the machine; only a real setup (started here or recorded in the
+  // still "programado" keeps the outgoing PN of the day's plan on the machine; only a real setup (started here or recorded in the
   // Controle de Setup app, below) changes it.
   const pending = await q<{ machine: string; pn: string; from_pn: string; planned_at: Date | null }>(
     `SELECT machine, pn, from_pn, planned_at FROM setups WHERE source = 'pcp' AND status = 'programado' AND plan_date = $1::date AND from_pn IS NOT NULL`, [shift.date]);
@@ -116,6 +116,9 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const into = st.pn.split('/').map((x) => normalizePn(x)!).filter(Boolean);
     if (!list.some((r) => into.includes(r.pn))) continue;
     const outgoing = st.from_pn.split('/').map((x) => normalizePn(x)!).filter(Boolean);
+    // only a change the plan makes during the day (620.08 in the 1º turno, 670 from the 2º): when the outgoing PN is
+    // not in the day's plan, the PCP already planned the day on the new PN (máquinas 15 and 20, 09/12/2026)
+    if (!outgoing.some((x) => all.some((it) => planMachineKey(it.machine) === planMachineKey(code) && it.pn === x))) continue;
     const kept = list.filter((r) => !into.includes(r.pn));
     for (const x of outgoing) {
       if (kept.some((r) => r.pn === x)) continue;
