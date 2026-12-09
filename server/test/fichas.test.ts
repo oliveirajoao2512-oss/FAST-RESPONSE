@@ -228,6 +228,16 @@ describe('Ficha técnica: telas e permissões', () => {
     expect((await setupista.get('/api/fichas/para-setup?machine=16&pn=10001059801')).body).toEqual({ id: null });
   });
 
+  it('administrador exclui uma ficha de teste', async () => {
+    const r = await admin.post('/api/fichas', { modelId, machine: '14', values: { I8: '545.33', O20: '180' }, description: 'Teste', baseRevision: null, fichaId: null });
+    expect(r.status).toBe(200);
+    expect((await tecnico.req('DELETE', `/api/fichas/${r.body.id}`)).status).toBe(403);
+    expect((await admin.req('DELETE', `/api/fichas/${r.body.id}`)).status).toBe(200);
+    expect((await admin.get('/api/fichas')).body.fichas.some((f: any) => f.id === r.body.id)).toBe(false);
+    // the same machine + PN can be made again
+    expect((await admin.post('/api/fichas', { modelId, machine: '14', values: { I8: '545.33', O20: '180' }, description: 'De novo', baseRevision: null, fichaId: null })).status).toBe(200);
+  });
+
   it('revisão salva não muda nem é apagada (banco)', async () => {
     const r = await one<{ id: number }>('SELECT id FROM ficha_revisions LIMIT 1');
     await expect(q(`UPDATE ficha_revisions SET description = 'x' WHERE id = $1`, [r!.id])).rejects.toThrow(/imutáveis/);

@@ -518,6 +518,20 @@ export async function fichaRoutes(app: FastifyInstance) {
     return { from: f, to: t, rows };
   });
 
+  // ---- the administrator removes a ficha (tests, duplicates): it leaves the lists; revisions and CQIs stay in the database
+  app.delete('/api/fichas/:id', async (req) => {
+    const u = requireUser(req);
+    if (!(await access(u)).manage) throw forbidden('Só o administrador exclui fichas.');
+    const { id } = parse(z.object({ id: z.coerce.number().int() }), req.params);
+    return withTx(u, req.ip, async (ctx) => {
+      const f = await one<{ machine: string; part_number: string }>('UPDATE fichas SET active = false, updated_by = $2, updated_at = now() WHERE id = $1 AND active RETURNING machine, part_number', [id, u.id], ctx.db);
+      if (!f) throw notFound('Ficha não encontrada.');
+      await audit(ctx.db, { actorId: u.id, action: 'ficha.excluida', entityType: 'ficha', entityId: id, ip: req.ip, data: { maquina: f.machine, pn: f.part_number } });
+      ctx.events.push({ type: 'fichas.changed' });
+      return { ok: true };
+    });
+  });
+
   // ---- mark a revision as uploaded to the SGI
   app.post('/api/fichas/:id/revisions/:rev/sgi', async (req) => {
     const u = requireUser(req);

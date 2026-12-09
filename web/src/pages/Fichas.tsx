@@ -365,6 +365,17 @@ function Editor({ list, fichaId, machine: initialMachine, plantMachine, newPn, s
 
   const canChange = list.canEdit && editing && !adjust;
   const lines = chartLines(L);
+  const remove = async () => {
+    if (!window.confirm(`Excluir a ficha ${ficha.data!.ficha.part_number} da máquina ${machine}? Ela sai das listas (o histórico fica guardado).`)) return;
+    try {
+      await api('DELETE', `/api/fichas/${fichaId}`);
+      toast('ok', 'Ficha excluída.');
+      await qc.invalidateQueries({ queryKey: ['fichas'] });
+      onClose();
+    } catch (e) {
+      toast('error', errorMessage(e));
+    }
+  };
   const cancelEdit = () => { setValues(base); setPicture('keep'); setEditing(false); };
   return (
     <div className="space-y-3">
@@ -390,6 +401,7 @@ function Editor({ list, fichaId, machine: initialMachine, plantMachine, newPn, s
         {!isNew && !editing && <Button onClick={() => setHistory(true)}><History size={16} /><span className="hidden sm:inline">Revisões</span></Button>}
         {!isNew && !editing && <a href={`/api/fichas/${fichaId}/revisions/${ficha.data!.ficha.revision}/xlsx`} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"><Download size={16} /><span className="hidden sm:inline">Excel</span></a>}
         {list.canManage && editing && <Button onClick={() => setAdjust((a) => !a)} kind={adjust ? 'primary' : 'secondary'} title="Escolher quais células do modelo são campos"><Settings2 size={16} /><span className="hidden sm:inline">{adjust ? 'Terminar ajuste' : 'Ajustar campos'}</span></Button>}
+        {list.canManage && !isNew && !editing && <Button kind="danger" onClick={remove} title="Excluir esta ficha (testes, duplicadas)"><Trash2 size={16} /><span className="hidden sm:inline">Excluir</span></Button>}
         {list.canEdit && !isNew && !editing && <Button onClick={() => setCqi(startCqi ?? 'outro')}><ClipboardCheck size={16} />Preencher CQI</Button>}
         {list.canEdit && !isNew && !editing && <Button kind="primary" onClick={() => { setEditing(true); setView('ficha'); setValues((v) => withFichaDefaults(L, v)); }}><Pencil size={16} />Atualizar ficha</Button>}
         {list.canEdit && editing && !isNew && !adjust && <Button onClick={cancelEdit}>Cancelar</Button>}
