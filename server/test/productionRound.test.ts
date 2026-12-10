@@ -157,6 +157,12 @@ describe('rodada da hora', () => {
     expect(before.totals).toMatchObject({ scrap: 120, pendingReason: 1 });
     expect(before.losses.find((l: any) => l.key === 'pendente').min).toBe(30);
     expect(before.scrapByReason).toEqual([{ reason: 'Sem defeito informado', pieces: 120 }]);
+    // OEE Máquina × OEE Montagem (João, 10/12/2026): 4, 12 and 20 are machines; the montagem view has none of them
+    expect(before.groups.map((g: any) => [g.key, g.entries])).toEqual([['maquina', 3], ['montagem', 0]]);
+    const mont = (await lider.get(`/api/producao/oee?from=${wed.toISODate()}&grupo=montagem`)).body;
+    expect(mont.totals).toMatchObject({ entries: 0, scrap: 0, pendingReason: 0 });
+    expect(mont.scrapByReason).toEqual([]);
+    expect(mont.groups[0].entries).toBe(3);
     expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: '11 Excesso de rebarba/bocal', kind: 'refugo' })).status).toBe(400);
     expect((await lider.post(`/api/producao/apontamentos/${gap.id}/motivo`, { reason: '11 Excesso de rebarba/bocal', kind: 'refugo', scrapPieces: 120 })).status).toBe(200);
 

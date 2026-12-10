@@ -7,6 +7,7 @@ import {
   NO_PROGRAM_REASON, OTHER_STOP_REASONS, SCRAP_REASONS, STOP_SOURCE_LABEL, UNJUSTIFIED_MESSAGE, type GapKind, type LossKey, type OeeParts, type OeeSum, type StopInput,
 } from '../../../shared/production.js';
 import { shiftOf } from '../../../shared/shifts.js';
+import { OEE_GROUP_LABEL, oeeGroupOf, type OeeGroup } from '../../../shared/oeeGroups.js';
 import { pcpGranted } from '../../../shared/pcp.js';
 import { audit } from '../audit.js';
 import { requireUser } from '../auth.js';
@@ -451,9 +452,13 @@ export async function productionRoutes(app: FastifyInstance) {
     const slug = await viewGuard(u);
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), machine: z.string().trim().max(40).optional(), shift: z.string().trim().max(40).optional(),
-      pn: z.string().trim().max(60).optional(),
+      pn: z.string().trim().max(60).optional(), grupo: z.enum(['maquina', 'montagem']).optional(),
     }), req.query);
-    const { timezone: zone, shifts } = await getConfig();
+    const { timezone: zone, shifts, production } = await getConfig();
+    // OEE Máquina × OEE Montagem (João, 10/12/2026): both totals always come back; the rest follows the chosen group
+    const oeeMachines = production.oeeMachines;
+    const inGroup = (m: string) => !f.grupo || oeeGroupOf(m, oeeMachines) === f.grupo;
+    const groupTotals: Record<OeeGroup, OeeSum> = { maquina: emptyOee(), montagem: emptyOee() };
     const today = DateTime.now().setZone(zone);
     const from = (f.from ? DateTime.fromISO(f.from, { zone }) : today).startOf('day');
     let to = (f.to ? DateTime.fromISO(f.to, { zone }) : from).endOf('day');
@@ -491,6 +496,8 @@ export async function productionRoutes(app: FastifyInstance) {
       scrapRows.push({ reason, machine: e.machine, pn: e.pn, start: new Date(e.start).toISOString(), shift: e.shift ?? null, pieces });
     };
     for (const e of entries) {
+      if (e.oee && !e.coOf) addOee(groupTotals[oeeGroupOf(e.machine, oeeMachines)], e.oee);
+      if (!inGroup(e.machine)) continue;
       if (e.gapKind === 'refugo' && e.scrapPieces) {
         // "Refugo: A Bolha 5, C Rebarba 3" → one bar per defect
         const parts = String(e.reason ?? '').replace(/^Refugo:\s*/, '').split(/,\s*(?=[A-Z]\s)/).map((x: string) => /^(.+?)\s+(\d+)$/.exec(x.trim())).filter((m): m is RegExpExecArray => !!m);
@@ -545,6 +552,8 @@ export async function productionRoutes(app: FastifyInstance) {
     });
     const addMissing = (t: OeeSum) => { t.plannedMin += 60; t.missingMin += 60; };
     for (const m of missing) {
+      addMissing(groupTotals[oeeGroupOf(m.machine, oeeMachines)]);
+      if (!inGroup(m.machine)) continue;
       addMissing(total);
       addMissing(groups.machine.get(m.machine) ?? groups.machine.set(m.machine, emptyOee()).get(m.machine)!);
       addMissing(groups.shift.get(m.shift) ?? groups.shift.set(m.shift, emptyOee()).get(m.shift)!);
@@ -566,13 +575,17 @@ export async function productionRoutes(app: FastifyInstance) {
     else for (let d = from; d <= to; d = d.plus({ days: 1 })) buckets.push(d.toISODate()!);
     const sortMachines = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true });
     const byReason = (m?: Map<string, number>) => [...(m ?? [])].map(([reason, min]) => ({ reason, min: r1(min) })).filter((x) => x.min > 0).sort((a, b) => b.min - a.min);
+    const shownMissing = missing.filter((m) => inGroup(m.machine));
+    const shown = entries.filter((e) => inGroup(e.machine));
     return {
       from: from.toISODate(), to: to.toISODate(), bucket: hourly ? 'hora' : 'dia', setup,
+      grupo: f.grupo ?? null, oeeMachines,
+      groups: (['maquina', 'montagem'] as OeeGroup[]).map((g) => ({ ...pack(g, groupTotals[g]), label: OEE_GROUP_LABEL[g] })),
       shifts: shifts.map((s) => s.name),
       totals: { ...pack('total', total), stopMin: r1(total.stop.manutencao + total.stop.ajuste + total.stop.setup + total.stop.outro), noStandard,
-        pendingReason: entries.filter((e) => e.status === 'divergencia' && !e.reason).length,
-        aboveStandard: entries.filter((e) => e.aboveStandard).length, missingHours: missing.length },
-      missing: missing.slice(0, 3000),
+        pendingReason: shown.filter((e) => e.status === 'divergencia' && !e.reason).length,
+        aboveStandard: shown.filter((e) => e.aboveStandard).length, missingHours: shownMissing.length },
+      missing: shownMissing.slice(0, 3000),
       complements: complements.sort((a, b) => +new Date(b.start) - +new Date(a.start)).slice(0, 500),
       losses: losses(total),
       series: buckets.map((k) => groups.bucket.has(k) ? pack(k, groups.bucket.get(k)!) : { key: k, oee: null, availability: null, performance: null, quality: null, plannedMin: 0, good: 0, scrap: 0, entries: 0, lossMin: 0 }),

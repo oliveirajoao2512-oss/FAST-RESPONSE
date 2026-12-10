@@ -198,7 +198,7 @@ function KpiStrip({ d, oee, closed }: { d: PanelData; oee?: Oee; closed: boolean
     ['Produzido', n0(k.produced), k.planned ? `${pc(k.pct)} do plano${k.outOfPlan ? ` · ${n0(k.outOfPlan)} fora do plano` : ''}` : 'sem plano no período', C_MADE],
     [closed ? 'Ficou faltando' : 'Falta produzir', n0(k.remaining), k.priority.n ? `${k.priority.n - k.priority.done} de ${k.priority.n} prioridades abertas` : 'sem prioridade marcada', closed ? C_LATE : C_PRIO, closed && k.remaining > 0],
     ['Aderência ao plano', pc(k.adherence), 'peças dentro do plano'],
-    ['OEE', pc(o, 1), o == null ? 'sem apontamento com ciclo' : o >= OEE_TARGET ? `meta ${pc(OEE_TARGET)} atingida` : `meta ${pc(OEE_TARGET)}`, undefined, o != null && o < OEE_TARGET],
+    ['OEE', pc(o, 1), oee?.groups ? `máquina ${pc(oee.groups.find((g) => g.key === 'maquina')?.oee, 1)} · montagem ${pc(oee.groups.find((g) => g.key === 'montagem')?.oee, 1)}` : o == null ? 'sem apontamento com ciclo' : o >= OEE_TARGET ? `meta ${pc(OEE_TARGET)} atingida` : `meta ${pc(OEE_TARGET)}`, undefined, o != null && o < OEE_TARGET],
     ['Refugo', n0(k.scrap), `${pc(k.scrapPct, 1)} das peças · qualidade ${pc(oee?.totals.quality, 1)}`, LOSS_COLOR.refugo],
   ];
   return (

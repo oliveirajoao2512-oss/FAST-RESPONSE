@@ -1,5 +1,6 @@
 import type { Complexity, Priority, Role } from './constants.js';
 import type { Shift } from './shifts.js';
+import { OEE_MACHINES_DEFAULT } from './oeeGroups.js';
 
 /** Company configuration, editable by administrators. Stored in the `settings` table. */
 export interface AppConfig {
@@ -40,6 +41,11 @@ export interface AppConfig {
     released: boolean;
     /** who is warned of every saved ficha, to upload it to the SGI (João and Dyego); empty = the administrators */
     notify: string[];
+  };
+  /** Produção (João, 10/12/2026): which machines make the "OEE Máquina"; every other line or montagem is "OEE Montagem" */
+  production: {
+    /** machine codes as registered (17, 18, 19, 21 also cover their heads A and B) */
+    oeeMachines: string[];
   };
   workflow: {
     requireValidation: boolean;
@@ -122,6 +128,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
   pcp: { released: false, setupDashboard: false, users: [], launchers: [], indicators: [] },
   fichas: { released: false, notify: [] },
+  production: { oeeMachines: OEE_MACHINES_DEFAULT },
   workflow: {
     requireValidation: true,
     allowSelfValidation: false,

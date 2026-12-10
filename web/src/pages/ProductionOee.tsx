@@ -4,6 +4,7 @@ import { DateTime } from 'luxon';
 import { useState, type ReactNode } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LOSS_LABEL, OEE_TARGET, type LossKey } from '@shared/production';
+import { OEE_GROUP_LABEL, oeeGroupOf, type OeeGroup } from '@shared/oeeGroups';
 import { get, qs } from '../lib/api';
 import { tz } from '../lib/format';
 import { cx, Empty, ErrorBox, Input, Modal, Select, Spinner } from '../components/ui';
@@ -20,6 +21,8 @@ export interface Loss { key: LossKey; label: string; min: number }
 export interface Reason { reason: string; min: number }
 export interface Oee {
   from: string; to: string; bucket: 'hora' | 'dia'; shifts: string[];
+  /** OEE Máquina × OEE Montagem (João, 10/12/2026): both totals, whatever group is shown */
+  grupo?: OeeGroup | null; oeeMachines?: string[]; groups?: (Ind & { label: string })[];
   setup: { ok: boolean; error: string | null } | null;
   totals: Ind & { stopMin: number; noStandard: number; pendingReason: number; aboveStandard: number; missingHours?: number };
   losses: Loss[];
@@ -69,14 +72,18 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
   const [custom, setCustom] = useState(() => { const t = DateTime.now().setZone(tz()).toISODate()!; return { from: t, to: t }; });
   const [shift, setShift] = useState('');
   const [machine, setMachine] = useState('');
+  const [grupo, setGrupo] = useState<OeeGroup | ''>('maquina');
   const [scrapOpen, setScrapOpen] = useState<string | null>(null);
   const range = rangeOf(period, custom);
   const r = useQuery<Oee>({
-    queryKey: ['producao', 'oee', range, shift, machine],
-    queryFn: () => get(`/api/producao/oee${qs({ ...range, shift: shift || undefined, machine: machine || undefined })}`),
+    queryKey: ['producao', 'oee', range, shift, machine, grupo],
+    queryFn: () => get(`/api/producao/oee${qs({ ...range, shift: shift || undefined, machine: machine || undefined, grupo: grupo || undefined })}`),
     placeholderData: keepPreviousData,
   });
   const d = r.data;
+  const list = d?.oeeMachines;
+  const shownMachines = !grupo || !list ? machines : machines.filter((m) => oeeGroupOf(m, list) === grupo);
+  const pickGroup = (g: OeeGroup | '') => { setGrupo(g); if (machine && g && list && oeeGroupOf(machine, list) !== g) setMachine(''); };
 
   return (
     <div className="space-y-4">
@@ -89,9 +96,12 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
           </>
         )}
         <Pick label="Turno" value={shift} onChange={setShift} options={[['', 'Todos'], ...(d?.shifts ?? []).map((s) => [s, s] as [string, string])]} />
-        <Pick label="Máquina" value={machine} onChange={setMachine} options={[['', 'Todas'], ...machines.map((m) => [m, m] as [string, string])]} />
+        <Pick label="Grupo" value={grupo} onChange={(v) => pickGroup(v as OeeGroup | '')} options={[['maquina', 'OEE Máquina'], ['montagem', 'OEE Montagem'], ['', 'Tudo junto']]} />
+        <Pick label="Máquina" value={machine} onChange={setMachine} options={[['', 'Todas'], ...shownMachines.map((m) => [m, m] as [string, string])]} />
         {(shift || machine) && <button onClick={() => { setShift(''); setMachine(''); }} className="mb-2 text-xs font-medium text-brand-700 hover:underline">Limpar filtros</button>}
       </div>
+
+      {d?.groups && <Groups groups={d.groups} active={grupo} onPick={pickGroup} />}
 
       {r.isLoading ? <Spinner /> : r.error ? <ErrorBox error={r.error} onRetry={() => r.refetch()} /> : !d ? null : d.totals.entries === 0 ? (
         <Empty>Nenhum apontamento com ciclo padrão neste filtro.</Empty>
@@ -164,10 +174,29 @@ function Panel({ title, sub, children, className }: { title: string; sub?: strin
   );
 }
 
+/** the two OEEs side by side; touching one shows only its machines in the rest of the screen */
+function Groups({ groups, active, onPick }: { groups: (Ind & { label: string })[]; active: OeeGroup | ''; onPick: (g: OeeGroup | '') => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      {groups.map((g) => {
+        const on = active === g.key;
+        return (
+          <button key={g.key} type="button" onClick={() => onPick(on ? '' : g.key as OeeGroup)} aria-pressed={on}
+            className={cx('rounded-2xl p-4 text-left ring-1 transition', on ? 'bg-brand-50 ring-2 ring-brand-500' : 'bg-white ring-gray-100 hover:ring-gray-300')}>
+            <div className="text-sm font-medium text-gray-600">{OEE_GROUP_LABEL[g.key as OeeGroup] ?? g.label}</div>
+            <div className={cx('text-3xl font-bold tabular', g.oee != null && g.oee < OEE_TARGET ? 'text-red-700' : 'text-gray-900')}>{pct(g.oee)}</div>
+            <div className="text-xs text-gray-500">{g.entries ? `${pct(g.availability)} disp. · ${pct(g.performance)} perf. · ${pct(g.quality)} qual.` : 'sem apontamento com ciclo'}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Kpis({ d }: { d: Oee }) {
   const t = d.totals;
   const items: { label: string; v: string; hint: string; big?: boolean }[] = [
-    { label: 'OEE', v: pct(t.oee), hint: `meta ${pct(OEE_TARGET)} · ${t.oee == null ? '' : t.oee >= OEE_TARGET ? 'atingida' : `faltam ${((OEE_TARGET - t.oee) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} p.p.`}`, big: true },
+    { label: d.grupo ? OEE_GROUP_LABEL[d.grupo] : 'OEE (tudo junto)', v: pct(t.oee), hint: `meta ${pct(OEE_TARGET)} · ${t.oee == null ? '' : t.oee >= OEE_TARGET ? 'atingida' : `faltam ${((OEE_TARGET - t.oee) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} p.p.`}`, big: true },
     { label: 'Disponibilidade', v: pct(t.availability), hint: `${hm(t.stopMin)} de paradas` },
     { label: 'Performance', v: pct(t.performance), hint: 'ritmo no ciclo padrão' },
     { label: 'Qualidade', v: pct(t.quality), hint: `${n0(t.scrap)} peças refugadas` },

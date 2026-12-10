@@ -441,6 +441,8 @@ function validateConfig(c: ReturnType<typeof mergeConfig>) {
   }
   if (!Array.isArray(c.pcp.launchers) || c.pcp.launchers.length > 50 || c.pcp.launchers.some((x) => typeof x !== 'string')) throw badRequest('Lista de pessoas que lançam produção inválida.');
   if (c.pcp.indicators != null && (!Array.isArray(c.pcp.indicators) || c.pcp.indicators.length > 50 || c.pcp.indicators.some((x) => typeof x !== 'string'))) throw badRequest('Lista de pessoas dos indicadores inválida.');
+  if (!Array.isArray(c.production.oeeMachines) || c.production.oeeMachines.length > 200 || c.production.oeeMachines.some((x) => typeof x !== 'string' || !x.trim() || x.length > 40)) throw badRequest('Lista de máquinas do OEE Máquina inválida.');
+  c.production.oeeMachines = [...new Set(c.production.oeeMachines.map((x) => x.trim().toUpperCase().replace(/\s+/g, ' ')))];
   if (!Array.isArray(c.fichas.notify) || c.fichas.notify.length > 20 || c.fichas.notify.some((x) => typeof x !== 'string')) throw badRequest('Lista de pessoas avisadas das fichas técnicas inválida.');
   if (!Array.isArray(c.pcp.users) || c.pcp.users.length > 50 || c.pcp.users.some((x) => typeof x !== 'string')) throw badRequest('Lista de pessoas do PCP inválida.');
   if (!/^\d{2}:\d{2}$/.test(c.deadline.time)) throw badRequest('Horário de vencimento inválido (use HH:MM).');

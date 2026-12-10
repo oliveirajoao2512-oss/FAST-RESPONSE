@@ -5,6 +5,7 @@ import { pnKey } from '@shared/partNumbers';
 import { shiftRanges, shiftSchedule, WEEKDAY_NAMES, type Shift } from '@shared/shifts';
 import { toolMatches } from '@shared/tools';
 import { EMAIL_NOTIFICATION_OPTIONS } from '@shared/config';
+import { oeeGroupOf } from '@shared/oeeGroups';
 import { ASSET_TYPE_LABELS, ASSET_TYPES, PRIORITIES, PRIORITY_LABELS, ORDER_ONLY_ROLES, ROLE_LABELS, ROLES } from '@shared/constants';
 import { FormError } from '../components/actions';
 import { Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, Select, Spinner, Textarea } from '../components/ui';
@@ -273,6 +274,9 @@ export function SettingsPage() {
           title="Pessoas que também lançam produção" text="Usam o Lançar produção como os líderes de Produção (e veem Planejamento, Conferência e OEE)." /></div>
         <div className="sm:col-span-2"><PcpPeople value={cfg.pcp.indicators ?? []} disabled={!editable} onChange={(v) => set('pcp.indicators', v)}
           title="Pessoas que veem os indicadores" text="Veem em Indicadores os painéis de manutenção (OS), ajustes (OA) e produção, só para consulta." /></div>
+      </Section>
+      <Section title="Produção: OEE Máquina × OEE Montagem">
+        <div className="sm:col-span-2"><OeeMachinesPicker value={cfg.production?.oeeMachines ?? []} disabled={!editable} onChange={(v) => set('production.oeeMachines', v)} /></div>
       </Section>
       <Section title="Fichas técnicas de processo">
         <p className="text-sm text-gray-600 sm:col-span-2">Enquanto não estiver liberado, só o administrador (e as pessoas avisadas) usam as Fichas técnicas.</p>
@@ -820,6 +824,46 @@ function PcpPeople({ value, disabled, onChange, title = 'Pessoas liberadas uma a
           </Select></div>
           <Button size="sm" disabled={!pick} onClick={() => { onChange([...value, pick]); setPick(''); }}><Plus size={15} />Liberar</Button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Which registered machines make the "OEE Máquina" (João, 10/12/2026); every other machine or montagem is "OEE Montagem".
+ * A number in the list (17) also covers its heads (17A, 17B).
+ */
+function OeeMachinesPicker({ value, disabled, onChange }: { value: string[]; disabled: boolean; onChange: (v: string[]) => void }) {
+  const assets = useQuery<any[]>({ queryKey: ['assets-all'], queryFn: () => get('/api/assets?all=1') });
+  const units = (assets.data ?? []).filter((a) => a.active && (a.type === 'maquina' || a.type === 'montagem'));
+  const k = (x: string) => x.trim().toUpperCase().replace(/\s+/g, '');
+  const toggle = (code: string, on: boolean) => {
+    if (on) return onChange([...value, code]);
+    const head = /^(\d+)([AB])$/.exec(k(code));
+    // unchecking 17A when the list says "17": keep the other head
+    const next = value.filter((x) => k(x) !== k(code) && !(head && k(x) === head[1]));
+    if (head && value.some((x) => k(x) === head[1])) next.push(`${head[1]}${head[2] === 'A' ? 'B' : 'A'}`);
+    onChange(next);
+  };
+  const box = (code: string) => {
+    const on = oeeGroupOf(code, value) === 'maquina';
+    return (
+      <label key={code} className={cx('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm ring-1', on ? 'bg-brand-50 text-brand-800 ring-brand-200' : 'bg-white text-gray-600 ring-gray-200')}>
+        <input type="checkbox" className="accent-brand-600" disabled={disabled} checked={on} onChange={(e) => toggle(code, e.target.checked)} />{code}
+      </label>
+    );
+  };
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 p-3">
+      <p className="text-sm font-medium text-gray-800">Máquinas que entram no OEE Máquina</p>
+      <p className="text-xs text-gray-500">Marcadas = OEE Máquina. Todo o resto (montagens, robôs, retrabalho…) vai para o OEE Montagem. O OEE da Produção mostra os dois separados.</p>
+      {assets.isLoading ? <Spinner /> : (
+        <>
+          <div className="text-xs font-medium text-gray-500">Máquinas cadastradas</div>
+          <div className="flex flex-wrap gap-2">{units.filter((a) => a.type === 'maquina').map((a) => box(a.code))}</div>
+          <div className="text-xs font-medium text-gray-500">Montagens cadastradas</div>
+          <div className="flex flex-wrap gap-2">{units.filter((a) => a.type === 'montagem').map((a) => box(a.code))}</div>
+        </>
       )}
     </div>
   );
