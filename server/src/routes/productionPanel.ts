@@ -3,6 +3,7 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { canSeeProductionPanel, machineKey } from '../../../shared/production.js';
 import { pcpGranted } from '../../../shared/pcp.js';
+import { oeeGroupOf } from '../../../shared/oeeGroups.js';
 import { requireUser } from '../auth.js';
 import { one, q } from '../db.js';
 import { badRequest, forbidden } from '../errors.js';
@@ -31,6 +32,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
     const f = parse(z.object({
       from: day.optional(), to: day.optional(), shift: z.enum(['1', '2', '3']).optional(),
       machine: z.string().trim().max(40).optional(), pn: z.string().trim().max(60).optional(), priority: z.enum(['1']).optional(),
+      grupo: z.enum(['maquina', 'montagem']).optional(),
     }), req.query);
     const { timezone: zone, shifts } = await getConfig();
     const today = DateTime.now().setZone(zone).startOf('day');
@@ -54,7 +56,9 @@ export async function productionPanelRoutes(app: FastifyInstance) {
       `SELECT plan_id, machine, pn, shifts, op, note, priority, seq, planned_qty::float8[] AS qty FROM production_plan_items WHERE plan_id = ANY($1::int[])`,
       [plans.map((p) => p.id)]) : [];
     const dateOfPlan = new Map(plans.map((p) => [p.id, p.date]));
-    const keep = (machine: string, pn: string) => (!mKey || machineKey(machine) === mKey) && (!pnF || pn.toUpperCase().includes(pnF));
+    // Máquina / Montagem buttons (João, 10/12/2026): only the machines of the chosen group
+    const inGroup = (machine: string) => !f.grupo || oeeGroupOf(machine, cfg.production.oeeMachines) === f.grupo;
+    const keep = (machine: string, pn: string) => inGroup(machine) && (!mKey || machineKey(machine) === mKey) && (!pnF || pn.toUpperCase().includes(pnF));
 
     const lines = new Map<string, Line>();
     const lineOf = (machine: string, pn: string) => {
@@ -151,7 +155,7 @@ export async function productionPanelRoutes(app: FastifyInstance) {
       series: [...byDate].map(([d, v]) => ({ key: d, planned: r1(v.planned), produced: v.produced, pct: v.planned > 0 ? v.produced / v.planned : null })),
       heat: [...heat].sort((a, b) => sortM(a[0], b[0])).map(([machine, cells]) => ({ machine, cells })),
       options: {
-        machines: [...new Set([...items.map((i) => i.machine), ...entries.map((e) => e.machine)])].sort(sortM),
+        machines: [...new Set([...items.map((i) => i.machine), ...entries.map((e) => e.machine)])].filter(inGroup).sort(sortM),
         pns: [...new Set([...items.map((i) => i.pn), ...entries.map((e) => e.pn)])].sort(),
         shifts: shifts.slice(0, 3).map((s, i) => ({ key: String(i + 1), label: s.name })),
       },

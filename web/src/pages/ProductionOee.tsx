@@ -96,7 +96,7 @@ export function OeeDashboard({ machines }: { machines: string[] }) {
           </>
         )}
         <Pick label="Turno" value={shift} onChange={setShift} options={[['', 'Todos'], ...(d?.shifts ?? []).map((s) => [s, s] as [string, string])]} />
-        <Pick label="Grupo" value={grupo} onChange={(v) => pickGroup(v as OeeGroup | '')} options={[['maquina', 'OEE Máquina'], ['montagem', 'OEE Montagem'], ['', 'Tudo junto']]} />
+        <Pick label="Grupo" value={grupo} onChange={(v) => pickGroup(v as OeeGroup | '')} options={[['maquina', 'OEE Máquina'], ['montagem', 'OEE Montagem'], ['', 'OEE geral']]} />
         <Pick label="Máquina" value={machine} onChange={setMachine} options={[['', 'Todas'], ...shownMachines.map((m) => [m, m] as [string, string])]} />
         {(shift || machine) && <button onClick={() => { setShift(''); setMachine(''); }} className="mb-2 text-xs font-medium text-brand-700 hover:underline">Limpar filtros</button>}
       </div>
@@ -196,7 +196,7 @@ function Groups({ groups, active, onPick }: { groups: (Ind & { label: string })[
 function Kpis({ d }: { d: Oee }) {
   const t = d.totals;
   const items: { label: string; v: string; hint: string; big?: boolean }[] = [
-    { label: d.grupo ? OEE_GROUP_LABEL[d.grupo] : 'OEE (tudo junto)', v: pct(t.oee), hint: `meta ${pct(OEE_TARGET)} · ${t.oee == null ? '' : t.oee >= OEE_TARGET ? 'atingida' : `faltam ${((OEE_TARGET - t.oee) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} p.p.`}`, big: true },
+    { label: d.grupo ? OEE_GROUP_LABEL[d.grupo] : 'OEE geral', v: pct(t.oee), hint: `meta ${pct(OEE_TARGET)} · ${t.oee == null ? '' : t.oee >= OEE_TARGET ? 'atingida' : `faltam ${((OEE_TARGET - t.oee) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} p.p.`}`, big: true },
     { label: 'Disponibilidade', v: pct(t.availability), hint: `${hm(t.stopMin)} de paradas` },
     { label: 'Performance', v: pct(t.performance), hint: 'ritmo no ciclo padrão' },
     { label: 'Qualidade', v: pct(t.quality), hint: `${n0(t.scrap)} peças refugadas` },

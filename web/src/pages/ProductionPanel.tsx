@@ -48,14 +48,16 @@ export function ProductionPanel() {
   const [machine, setMachine] = useState('');
   const [pn, setPn] = useState('');
   const [prio, setPrio] = useState(false);
+  // Máquina / Montagem (João, 10/12/2026): the whole panel, OEE included, only for that group
+  const [grupo, setGrupo] = useState<'' | 'maquina' | 'montagem'>('');
   const [open, setOpen] = useState<string | null>(null);
   // "Todo o período" (João, 04/12/2026): since the first production report in the app
   const range = period === 'tudo' ? { from: ALL_FROM, to: DateTime.now().toISODate()! } : rangeOf(period, custom);
-  const params = { ...range, shift: shift || undefined, machine: machine || undefined, pn: pn || undefined, priority: prio ? '1' : undefined };
+  const params = { ...range, shift: shift || undefined, machine: machine || undefined, pn: pn || undefined, priority: prio ? '1' : undefined, grupo: grupo || undefined };
   const r = useQuery<PanelData>({ queryKey: ['producao', 'painel', params], queryFn: () => get(`/api/producao/painel${qs(params)}`), placeholderData: keepPreviousData });
   const d = r.data;
   const shiftName = d?.options.shifts.find((s) => s.key === shift)?.label;
-  const oeeParams = { ...range, shift: shiftName, machine: machine || undefined, pn: pn || undefined };
+  const oeeParams = { ...range, shift: shiftName, machine: machine || undefined, pn: pn || undefined, grupo: grupo || undefined };
   const [scrapOpen, setScrapOpen] = useState<string | null>(null);
   const o = useQuery<Oee>({ queryKey: ['producao', 'oee', 'painel', oeeParams], queryFn: () => get(`/api/producao/oee${qs(oeeParams)}`), placeholderData: keepPreviousData });
   // the period is over: what was not made is late, not "still running"
@@ -70,6 +72,12 @@ export function ProductionPanel() {
   return (
     <div className="space-y-4">
       <section className="rounded-2xl bg-white p-3 ring-1 ring-gray-100">
+        <div className="mb-2 inline-flex overflow-hidden rounded-lg ring-1 ring-gray-200" role="group" aria-label="Grupo">
+          {([['', 'OEE geral'], ['maquina', 'Máquina'], ['montagem', 'Montagem']] as const).map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={grupo === v} onClick={() => { setGrupo(v); setMachine(''); }}
+              className={cx('px-4 py-2 text-sm font-semibold', grupo === v ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50')}>{l}</button>
+          ))}
+        </div>
         <div className="flex flex-wrap items-end gap-2">
           <Pick label="Período" value={period} onChange={(v) => setPeriod(v as PeriodKey | 'tudo')} options={[...PERIODS.map((p) => [p.value, p.label] as [string, string]), ['tudo', 'Todo o período']]} all={false} />
           {period === 'custom' && (<>
@@ -198,7 +206,7 @@ function KpiStrip({ d, oee, closed }: { d: PanelData; oee?: Oee; closed: boolean
     ['Produzido', n0(k.produced), k.planned ? `${pc(k.pct)} do plano${k.outOfPlan ? ` · ${n0(k.outOfPlan)} fora do plano` : ''}` : 'sem plano no período', C_MADE],
     [closed ? 'Ficou faltando' : 'Falta produzir', n0(k.remaining), k.priority.n ? `${k.priority.n - k.priority.done} de ${k.priority.n} prioridades abertas` : 'sem prioridade marcada', closed ? C_LATE : C_PRIO, closed && k.remaining > 0],
     ['Aderência ao plano', pc(k.adherence), 'peças dentro do plano'],
-    ['OEE', pc(o, 1), oee?.groups ? `máquina ${pc(oee.groups.find((g) => g.key === 'maquina')?.oee, 1)} · montagem ${pc(oee.groups.find((g) => g.key === 'montagem')?.oee, 1)}` : o == null ? 'sem apontamento com ciclo' : o >= OEE_TARGET ? `meta ${pc(OEE_TARGET)} atingida` : `meta ${pc(OEE_TARGET)}`, undefined, o != null && o < OEE_TARGET],
+    [oee?.grupo === 'maquina' ? 'OEE Máquina' : oee?.grupo === 'montagem' ? 'OEE Montagem' : 'OEE geral', pc(o, 1), oee?.groups && !oee.grupo ? `máquina ${pc(oee.groups.find((g) => g.key === 'maquina')?.oee, 1)} · montagem ${pc(oee.groups.find((g) => g.key === 'montagem')?.oee, 1)}` : o == null ? 'sem apontamento com ciclo' : o >= OEE_TARGET ? `meta ${pc(OEE_TARGET)} atingida` : `meta ${pc(OEE_TARGET)}`, undefined, o != null && o < OEE_TARGET],
     ['Refugo', n0(k.scrap), `${pc(k.scrapPct, 1)} das peças · qualidade ${pc(oee?.totals.quality, 1)}`, LOSS_COLOR.refugo],
   ];
   return (
