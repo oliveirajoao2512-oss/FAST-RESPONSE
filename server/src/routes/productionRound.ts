@@ -144,6 +144,22 @@ export async function roundPlan(end: DateTime, zone: string, shifts: Shift[]) {
     const info = { status: s.status, startedAt: s.startedAt, user: s.user };
     // the setup app leaves out the revision letter: 10001050001 is the planned 10001050001B
     const base = (x: string) => x.toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
+    // co-products of one mould come as "A / B" (João, 10/12/2026: máquina 20 got 599 / 600.01): each PN is a row
+    const parts = (s.pn ?? '').split('/').map((x) => normalizePn(x)!).filter(Boolean);
+    if (parts.length > 1) {
+      if (parts.every((x) => planned.some((r) => r.pn === x || base(r.pn) === base(x)))) {
+        if (s.status !== 'Finalizado') for (const r of planned) r.setup = info;
+        continue;
+      }
+      const rows: RoundRow[] = [];
+      for (const x of parts) {
+        const pl = all.find((it) => planMachineKey(it.machine) === planMachineKey(code) && (it.pn === x || base(it.pn) === base(x)));
+        rows.push({ machine: code, pn: pl?.pn ?? x, source: pl ? 'plano' : 'setup', op: pl?.op ?? null, setup: info, cycleSeconds: pl?.cycle ?? null, cavities: pl?.cavities ?? null, perHour: null,
+          seq: pl?.seq ?? null, critical: !!pl?.priority, note: pl?.note ?? null, startTime: pl?.startTime ?? null, plannedShift: pl?.qty?.[shift.index - 1] ?? null, producedShift: 0 });
+      }
+      byMachine.set(code, rows);
+      continue;
+    }
     if (pn && !planned.some((r) => r.pn === pn || base(r.pn) === base(pn))) {
       // a PN typed wrong in the setup app (João, 04/12/2026: máquina 4 got 10001031804 for the planned 10001031807) has no
       // carga máquina on this machine: the PCP's setup of the day for that machine says what really went in
