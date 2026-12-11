@@ -112,8 +112,11 @@ function balance(lines: Line[], e: Pick<Entry, 'pns' | 'stops'>, autoMin: number
     const meta = Math.floor(rate * (60 - meal) + 1e-9);
     const good = Number(p.good) || 0;
     const scrap = Object.values(p.scrap).reduce((a, v) => a + (Number(v) || 0), 0);
-    const lost = Math.floor(rate * Math.max(0, stopMin) + 1e-9);
-    const gap = Math.max(0, meta - good - scrap - lost);
+    // pieces are whole, minutes are not (João, 11/12/2026: 59,8 min of stops left "falta 1 pç"): less than one piece
+    // short of the stops' time is not a missing piece
+    const lostExact = rate * Math.max(0, stopMin);
+    const lost = Math.min(meta, Math.round(lostExact));
+    const gap = Math.max(0, Math.floor(meta - good - scrap - lostExact + 1e-9));
     const slow = slowMark ? gap : 0;
     const missing = gap - slow;
     const state = !l.perHour ? 'sem_ciclo' : p.good === '' ? 'vazio' : good >= meta ? 'ok' : missing === 0 ? 'justificado' : 'falta';

@@ -346,20 +346,38 @@ export function parentLineKey(key: string): string | null {
  * then going back from there, never on top of another stop of the hour. Returns the pieces as [start, end] in ms.
  */
 export function placeComplement(busy: { start: number; end: number }[], a: number, b: number, from: number, minutes: number): [number, number][] {
-  const step = 60_000;
-  let left = Math.round(minutes) * step;
-  const free = (t: number) => !busy.some((x) => x.start < t + step && x.end > t);
-  const slots: number[] = [];
+  // exact free gaps of the hour, to the second (João, 11/12/2026: OA 11:28:41–11:36:26 + 52 min still left 1 piece
+  // missing, because whole-minute slots from 11:36:26 lost the seconds at both ends of every gap)
+  const cut = busy.map((x) => [Math.max(a, x.start), Math.min(b, x.end)] as [number, number]).filter(([x, y]) => y > x).sort((p, q) => p[0] - q[0]);
+  const gaps: [number, number][] = [];
+  let t = a;
+  for (const [x, y] of cut) { if (x > t) gaps.push([t, x]); t = Math.max(t, y); }
+  if (b > t) gaps.push([t, b]);
+  let left = Math.max(0, minutes) * 60_000;
   const at = Math.min(Math.max(from, a), b);
-  for (let t = at; t + step <= b && left > 0; t += step) if (free(t)) { slots.push(t); left -= step; }
-  for (let t = at - step; t >= a && left > 0; t -= step) if (free(t)) { slots.push(t); left -= step; }
-  slots.sort((x, y) => x - y);
   const out: [number, number][] = [];
-  for (const t of slots) {
-    const last = out[out.length - 1];
-    if (last && last[1] === t) last[1] = t + step; else out.push([t, t + step]);
+  // first forward from where the order closed, then going back from there
+  for (const [x, y] of gaps) {
+    if (left <= 0) break;
+    const s0 = Math.max(x, at);
+    if (y <= s0) continue;
+    const e0 = Math.min(y, s0 + left);
+    out.push([s0, e0]); left -= e0 - s0;
   }
-  return out;
+  for (const [x, y] of [...gaps].reverse()) {
+    if (left <= 0) break;
+    const e0 = Math.min(y, at);
+    if (e0 <= x) continue;
+    const s0 = Math.max(x, e0 - left);
+    out.push([s0, e0]); left -= e0 - s0;
+  }
+  out.sort((p, q) => p[0] - q[0]);
+  const merged: [number, number][] = [];
+  for (const [x, y] of out) {
+    const last = merged[merged.length - 1];
+    if (last && last[1] >= x) last[1] = Math.max(last[1], y); else merged.push([x, y]);
+  }
+  return merged;
 }
 /** a PN without its revision letter (10001050001B → 10001050001), for numeric PNs */
 export const pnBase = (x: string) => x.trim().toUpperCase().replace(/^(\d{8,})[A-Z]{1,2}$/, '$1');
